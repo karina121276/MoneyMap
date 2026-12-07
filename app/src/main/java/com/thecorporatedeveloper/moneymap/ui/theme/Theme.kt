@@ -49,7 +49,14 @@ fun MoneyMapTheme(
 ) {
     val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val colorScheme = if (accentColor != null) {
-        baseScheme.copy(primary = accentColor)
+        val isDefaultBlue = accentColor == MoneyMapBlue || accentColor == Color(0xFF1A5CF6)
+        val resolvedPrimary = when {
+            isDefaultBlue && darkTheme -> Color(0xFF538BFF)
+            isDefaultBlue -> Color(0xFF1A5CF6)
+            darkTheme -> androidx.compose.ui.graphics.lerp(accentColor, Color.White, 0.22f)
+            else -> accentColor
+        }
+        baseScheme.copy(primary = resolvedPrimary)
     } else {
         baseScheme
     }

@@ -1,16 +1,17 @@
 package com.thecorporatedeveloper.moneymap.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,18 +24,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import com.thecorporatedeveloper.moneymap.core.model.TransactionType
 import com.thecorporatedeveloper.moneymap.data.entity.CategoryEntity
 import com.thecorporatedeveloper.moneymap.data.entity.TransactionEntity
-import com.thecorporatedeveloper.moneymap.ui.components.getCategoryIcon
-import com.thecorporatedeveloper.moneymap.ui.components.parseColorHex
+import com.thecorporatedeveloper.moneymap.ui.components.*
 import com.thecorporatedeveloper.moneymap.ui.theme.*
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private enum class CategoryFilterOption(val label: String, val tag: String) {
+    ALL("All", "category_filter_all"),
+    FAVOURITES("Favourites", "category_filter_favourites"),
+    CUSTOM("Custom", "category_filter_custom"),
+    SYSTEM("System", "category_filter_system")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryManagementScreen(
     categories: List<CategoryEntity>,
@@ -43,752 +46,538 @@ fun CategoryManagementScreen(
     onAddCategory: (CategoryEntity) -> Unit,
     onUpdateCategory: (CategoryEntity) -> Unit,
     onDeleteCategory: (CategoryEntity, Long?) -> Unit,
-    onArchiveCategory: (Long) -> Unit = {},
-    onToggleFavoriteCategory: (CategoryEntity) -> Unit = {}
+    onArchiveCategory: (Long) -> Unit,
+    onToggleFavoriteCategory: (CategoryEntity) -> Unit = {},
+    onMakeAllCategoriesFavorite: () -> Unit = {},
+    onRemoveAllCategoriesFromFavorites: () -> Unit = {}
 ) {
-    var selectedType by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var favoriteFilter by remember { mutableStateOf("ALL") } // "ALL", "FAVORITES", "NON_FAVORITES"
-    var showAddDialog by remember { mutableStateOf(false) }
-    var categoryToEdit by remember { mutableStateOf<CategoryEntity?>(null) }
-    var categoryToDelete by remember { mutableStateOf<CategoryEntity?>(null) }
-    var showArchived by remember { mutableStateOf(false) }
+    val isDark = isMoneyMapDarkTheme()
+    val accent = RedesignPalette.accentBlue()
 
-    val activeCatsForType = remember(categories, selectedType, favoriteFilter) {
-        val active = categories.filter { it.type == selectedType && !it.isArchived }
-        when (favoriteFilter) {
-            "FAVORITES" -> active.filter { it.isFavorite }
-            "NON_FAVORITES" -> active.filter { !it.isFavorite }
-            else -> active.sortedWith(compareByDescending<CategoryEntity> { it.isFavorite }.thenBy { it.name })
+    var selectedTab by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var selectedFilter by remember { mutableStateOf(CategoryFilterOption.ALL) }
+    var showAddEditDialog by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var categoryToDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+    var deleteTxCount by remember { mutableStateOf(0) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showMakeAllFavConfirm by remember { mutableStateOf(false) }
+    var showRemoveAllFavConfirm by remember { mutableStateOf(false) }
+
+    val activeCategories = remember(categories) { categories.filter { !it.isArchived } }
+    val expenseCount = remember(activeCategories) { activeCategories.count { it.type == TransactionType.EXPENSE } }
+    val incomeCount = remember(activeCategories) { activeCategories.count { it.type == TransactionType.INCOME } }
+
+    val tabCategories = remember(activeCategories, selectedTab) {
+        activeCategories.filter { it.type == selectedTab }.sortedBy { it.name.lowercase() }
+    }
+
+    val filteredCategories = remember(tabCategories, selectedFilter) {
+        when (selectedFilter) {
+            CategoryFilterOption.ALL -> tabCategories
+            CategoryFilterOption.FAVOURITES -> tabCategories.filter { it.isFavorite }
+            CategoryFilterOption.CUSTOM -> tabCategories.filter { it.isCustom }
+            CategoryFilterOption.SYSTEM -> tabCategories.filter { !it.isCustom }
         }
     }
-    val archivedCatsForType = remember(categories, selectedType) {
-        categories.filter { it.type == selectedType && it.isArchived }
+
+    val sectionLabel = if (selectedTab == TransactionType.EXPENSE) {
+        "Expense Categories (${filteredCategories.size})"
+    } else {
+        "Income Categories (${filteredCategories.size})"
     }
-
-    val defaultCats = remember(activeCatsForType) {
-        activeCatsForType.filter { !it.isCustom }.sortedWith(compareByDescending<CategoryEntity> { it.isFavorite }.thenBy { it.name })
-    }
-    val customCats = remember(activeCatsForType) {
-        activeCatsForType.filter { it.isCustom }.sortedWith(compareByDescending<CategoryEntity> { it.isFavorite }.thenBy { it.name })
-    }
-
-    val selectableIcons = listOf(
-        // Food & Groceries
-        "fish", "chicken", "vegetables", "fruits", "grocery_basket",
-        "shopping_cart", "restaurant", "local_cafe", "cake", "fastfood",
-
-        // Shopping & Lifestyle
-        "checkroom", "shopping_bag", "brush", "watch", "devices",
-        "chair", "card_giftcard", "spa", "sports_esports", "fitness_center",
-
-        // Transport & Utilities
-        "directions_car", "two_wheeler", "directions_bus", "train",
-        "local_gas_station", "bolt", "water_drop", "phone_android",
-        "wifi", "home", "receipt_long", "build",
-
-        // Income & Finance
-        "payments", "account_balance_wallet", "account_balance", "business",
-        "work", "trending_up", "percent", "redeem", "savings", "credit_card",
-
-        // Health, Education & Family
-        "local_hospital", "school", "flight", "subscriptions", "pets", "more_horiz"
-    )
-
-    val selectableColors = listOf(
-        "#EF4444", // Red
-        "#F43F5E", // Rose
-        "#EC4899", // Pink
-        "#D946EF", // Magenta
-        "#8B5CF6", // Purple
-        "#7C3AED", // Violet
-        "#6366F1", // Indigo
-        "#3B82F6", // Blue
-        "#1E56F0", // MoneyMap Blue
-        "#0EA5E9", // Sky Blue
-        "#06B6D4", // Cyan
-        "#14B8A6", // Teal
-        "#34D399", // Mint
-        "#10B981", // Emerald
-        "#22C55E", // Green
-        "#84CC16", // Lime
-        "#EAB308", // Yellow
-        "#F59E0B", // Amber
-        "#F97316", // Orange
-        "#EA580C", // Deep Orange
-        "#8D5B4C", // Brown
-        "#78716C", // Warm Grey
-        "#64748B", // Slate
-        "#334155"  // Dark Grey
-    )
 
     Scaffold(
+        containerColor = RedesignPalette.screenCanvas(),
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         topBar = {
-            TopAppBar(
-                title = { Text("Categories", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("categories_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
+            RedesignedScreenTopBar(
+                title = "Categories",
+                onBack = onBack,
+                backTestTag = "categories_back_button",
                 actions = {
                     IconButton(
-                        onClick = { showAddDialog = true },
-                        modifier = Modifier.testTag("add_category_button")
+                        onClick = {
+                            editingCategory = null
+                            showAddEditDialog = true
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("add_category_button")
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Category", tint = MoneyMapBlue)
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add Category",
+                            tint = accent
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("categories_more_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More Category Options",
+                                tint = RedesignPalette.primaryInk()
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Make All Categories Favourite") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF59E0B)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showMakeAllFavConfirm = true
+                                },
+                                modifier = Modifier.testTag("menu_make_all_categories_favourite")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remove All Categories from Favourites") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.StarOutline,
+                                        contentDescription = null,
+                                        tint = RedesignPalette.secondaryInk()
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showRemoveAllFavConfirm = true
+                                },
+                                modifier = Modifier.testTag("menu_remove_all_categories_favourites")
+                            )
+                        }
                     }
                 }
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MoneyMapBlue,
-                contentColor = Color.White,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Add Category", fontWeight = FontWeight.Bold) },
-                modifier = Modifier.testTag("fab_add_category")
             )
         }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .background(RedesignPalette.screenCanvas())
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 90.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Segmented Control: Expense, Income
+            // 1. Segmented Expense / Income Tabs
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = RedesignPalette.cardSurface(),
+                    border = BorderStroke(1.dp, RedesignPalette.cardBorder()),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CategoryTypeSegmentTab(
+                            label = "Expense ($expenseCount)",
+                            isSelected = selectedTab == TransactionType.EXPENSE,
+                            onClick = { selectedTab = TransactionType.EXPENSE },
+                            testTag = "category_tab_expense",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CategoryTypeSegmentTab(
+                            label = "Income ($incomeCount)",
+                            isSelected = selectedTab == TransactionType.INCOME,
+                            onClick = { selectedTab = TransactionType.INCOME },
+                            testTag = "category_tab_income",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 2. Filter Pills: All, Favourites, Custom, System
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(4.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val expCount = categories.count { it.type == TransactionType.EXPENSE && !it.isArchived }
-                    val incCount = categories.count { it.type == TransactionType.INCOME && !it.isArchived }
-
-                    listOf(
-                        TransactionType.EXPENSE to "Expense ($expCount)",
-                        TransactionType.INCOME to "Income ($incCount)"
-                    ).forEach { (type, label) ->
-                        val isSel = selectedType == type
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) MoneyMapBlue else Color.Transparent)
-                                .clickable { selectedType = type }
-                                .padding(vertical = 10.dp)
-                                .testTag("category_tab_${type.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
+                    CategoryFilterOption.entries.forEach { filter ->
+                        val isSel = selectedFilter == filter
+                        val chipBg = when {
+                            isSel && filter == CategoryFilterOption.ALL -> RedesignPalette.pastelGreenSurface()
+                            isSel -> RedesignPalette.pastelBlueSurface()
+                            else -> RedesignPalette.cardSurface()
+                        }
+                        val chipBorder = when {
+                            isSel && filter == CategoryFilterOption.ALL -> RedesignPalette.incomeText()
+                            isSel -> accent
+                            else -> RedesignPalette.cardBorder()
+                        }
+                        val chipTextColor = when {
+                            isSel && filter == CategoryFilterOption.ALL -> RedesignPalette.incomeText()
+                            isSel -> accent
+                            else -> RedesignPalette.primaryInk()
+                        }
+                        Surface(
+                            onClick = { selectedFilter = filter },
+                            shape = RoundedCornerShape(50),
+                            color = chipBg,
+                            border = BorderStroke(if (isSel) 1.5.dp else 1.dp, chipBorder),
+                            modifier = Modifier.testTag(filter.tag)
                         ) {
-                            Text(
-                                text = label,
-                                color = if (isSel) Color.White else TextSecondary,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 13.sp
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                when (filter) {
+                                    CategoryFilterOption.FAVOURITES -> Icon(
+                                        Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    CategoryFilterOption.CUSTOM -> Icon(
+                                        Icons.Default.LocalOffer,
+                                        contentDescription = null,
+                                        tint = RedesignPalette.transferText(),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    CategoryFilterOption.SYSTEM -> Icon(
+                                        Icons.Default.Inventory2,
+                                        contentDescription = null,
+                                        tint = RedesignPalette.transferText(),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    CategoryFilterOption.ALL -> Unit
+                                }
+                                Text(
+                                    text = filter.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = chipTextColor
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Filter Pills: All, Favourites, Non-favourites
+            // 3. Organize Your Spending Pastel Banner
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = favoriteFilter == "ALL",
-                        onClick = { favoriteFilter = "ALL" },
-                        label = { Text("All", fontSize = 12.sp) }
-                    )
-                    FilterChip(
-                        selected = favoriteFilter == "FAVORITES",
-                        onClick = { favoriteFilter = "FAVORITES" },
-                        label = { Text("Favourites", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB800), modifier = Modifier.size(14.dp)) }
-                    )
-                    FilterChip(
-                        selected = favoriteFilter == "NON_FAVORITES",
-                        onClick = { favoriteFilter = "NON_FAVORITES" },
-                        label = { Text("Non-favourites", fontSize = 12.sp) }
-                    )
-                }
+                RedesignedPromoBanner(
+                    title = "Organize Your Spending\nwith Categories \u2728",
+                    subtitle = "Create, customize and mark favourite categories for faster entry.",
+                    gradientColors = if (isDark) {
+                        listOf(Color(0xFF211C3B), Color(0xFF142442))
+                    } else {
+                        listOf(Color(0xFFF3EEFF), Color(0xFFEAF3FF))
+                    },
+                    borderColor = RedesignPalette.pastelPurpleBorder(),
+                    illustration = { CategoriesBoxIllustration() },
+                    illustrationOnStart = true,
+                    testTag = "categories_hero_banner"
+                )
             }
 
-            // Empty State
-            if (activeCatsForType.isEmpty()) {
+            // 4. Category Section Header
+            item {
+                Text(
+                    text = sectionLabel,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = RedesignPalette.primaryInk(),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .testTag("categories_section_header")
+                )
+            }
+
+            // 5. Category Rows or Empty State
+            if (filteredCategories.isEmpty()) {
                 item {
-                    Card(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                            .testTag("empty_categories_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            .testTag("categories_empty_state"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = RedesignPalette.cardSurface(),
+                        border = BorderStroke(1.dp, RedesignPalette.cardBorder())
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.Category, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(48.dp))
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = if (favoriteFilter == "FAVORITES") "No favourite categories yet" else "No categories yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.Default.Category,
+                                contentDescription = null,
+                                tint = RedesignPalette.secondaryInk().copy(alpha = 0.6f),
+                                modifier = Modifier.size(44.dp)
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = if (favoriteFilter == "FAVORITES") "Tap the star on any category to add it to favourites." else "Create your first category to organize your transactions.",
-                                color = TextSecondary,
-                                fontSize = 13.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                text = when (selectedFilter) {
+                                    CategoryFilterOption.FAVOURITES -> "No favourite categories yet"
+                                    CategoryFilterOption.CUSTOM -> "No custom categories yet"
+                                    CategoryFilterOption.SYSTEM -> "No system categories found"
+                                    CategoryFilterOption.ALL -> "No categories found"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = RedesignPalette.primaryInk()
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = { showAddDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = MoneyMapNavy)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add Category")
-                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = when (selectedFilter) {
+                                    CategoryFilterOption.FAVOURITES -> "Tap the star icon on any category to mark it as favourite."
+                                    CategoryFilterOption.CUSTOM -> "Tap '+' above to create a custom category."
+                                    else -> "Tap '+' above to add a category."
+                                },
+                                fontSize = 12.sp,
+                                color = RedesignPalette.secondaryInk()
+                            )
                         }
                     }
                 }
-            }
+            } else {
+                items(filteredCategories, key = { it.id }) { category ->
+                    val catColor = parseColorHex(category.colorHex, accent)
+                    val isDefaultOther = category.name.equals("Other", ignoreCase = true) && !category.isCustom
 
-            // Custom Categories Section (if any)
-            if (customCats.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Custom Categories (${customCats.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                items(customCats, key = { it.id }) { cat ->
-                    CategoryRowItem(
-                        category = cat,
-                        onEdit = { categoryToEdit = cat },
-                        onDelete = { categoryToDelete = cat },
-                        onToggleFavorite = { onToggleFavoriteCategory(cat) }
-                    )
-                }
-            }
-
-            // Standard Categories Section
-            if (defaultCats.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Standard Categories (${defaultCats.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                items(defaultCats, key = { it.id }) { cat ->
-                    CategoryRowItem(
-                        category = cat,
-                        onEdit = { categoryToEdit = cat },
-                        onDelete = { categoryToDelete = cat },
-                        onToggleFavorite = { onToggleFavoriteCategory(cat) }
-                    )
-                }
-            }
-
-            // Archived Categories Toggle & List (if any)
-            if (archivedCatsForType.isNotEmpty()) {
-                item {
-                    Row(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showArchived = !showArchived }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .testTag("category_row_${category.id}"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = RedesignPalette.cardSurface(),
+                        border = BorderStroke(1.dp, RedesignPalette.cardBorder()),
+                        shadowElevation = if (isDark) 0.dp else 1.dp
                     ) {
-                        Text(
-                            text = "Archived Categories (${archivedCatsForType.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            imageVector = if (showArchived) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = "Toggle Archived",
-                            tint = TextSecondary
-                        )
-                    }
-                }
-
-                if (showArchived) {
-                    items(archivedCatsForType, key = { it.id }) { cat ->
-                        CategoryRowItem(
-                            category = cat,
-                            onEdit = { categoryToEdit = cat },
-                            onDelete = { categoryToDelete = cat }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Add Category Dialog
-    if (showAddDialog) {
-        var catName by remember { mutableStateOf("") }
-        var catType by remember { mutableStateOf(selectedType) }
-        var catIcon by remember { mutableStateOf(if (catType == TransactionType.EXPENSE) "shopping_cart" else "payments") }
-        var catColor by remember { mutableStateOf(if (catType == TransactionType.EXPENSE) "#EF4444" else "#10B981") }
-        var errorMessage by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            title = { Text("Add Category", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    // Type selector in dialog
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(3.dp)
-                    ) {
-                        listOf(TransactionType.EXPENSE to "Expense", TransactionType.INCOME to "Income").forEach { (t, lbl) ->
-                            val isSel = catType == t
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Icon Circle
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSel) MoneyMapBlue else Color.Transparent)
-                                    .clickable {
-                                        catType = t
-                                        errorMessage = null
-                                    }
-                                    .padding(vertical = 6.dp),
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(catColor.copy(alpha = if (isDark) 0.22f else 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
+                                Icon(
+                                    imageVector = getCategoryIcon(category.iconName),
+                                    contentDescription = category.name,
+                                    tint = catColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            // Title + Custom/System & Favourite Tags
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = lbl,
-                                    color = if (isSel) Color.White else TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+                                    text = category.name,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = RedesignPalette.primaryInk(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = catName,
-                        onValueChange = {
-                            catName = it
-                            errorMessage = null
-                        },
-                        label = { Text("Category Name") },
-                        placeholder = { Text("e.g. Groceries, Gym, Dividends") },
-                        isError = errorMessage != null,
-                        supportingText = errorMessage?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("category_name_input")
-                    )
-
-                    Text("Select Icon", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        selectableIcons.forEach { iconKey ->
-                            val isSel = catIcon == iconKey
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSel) MoneyMapBlue else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    .border(
-                                        width = if (isSel) 2.dp else 1.dp,
-                                        color = if (isSel) MoneyMapBlue else BorderSubtle.copy(alpha = 0.5f),
-                                        shape = CircleShape
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (category.isCustom) "Custom" else "System",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = RedesignPalette.secondaryInk()
                                     )
-                                    .clickable { catIcon = iconKey }
-                                    .testTag("icon_choice_$iconKey"),
-                                contentAlignment = Alignment.Center
+                                    if (category.isFavorite) {
+                                        Text(
+                                            text = "•",
+                                            fontSize = 12.sp,
+                                            color = RedesignPalette.secondaryInk()
+                                        )
+                                        Text(
+                                            text = "Favourite",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFD97706)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Star Favorite Toggle
+                            IconButton(
+                                onClick = { onToggleFavoriteCategory(category) },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("toggle_fav_cat_${category.id}")
                             ) {
                                 Icon(
-                                    getCategoryIcon(iconKey),
-                                    contentDescription = iconKey,
-                                    tint = if (isSel) Color.White else TextPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    imageVector = if (category.isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                    contentDescription = if (category.isFavorite) "Remove from favourites" else "Mark as favourite",
+                                    tint = if (category.isFavorite) Color(0xFFF59E0B) else RedesignPalette.secondaryInk(),
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
-                        }
-                    }
 
-                    Text("Accent Color", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        selectableColors.forEach { hex ->
-                            val col = parseColorHex(hex)
-                            val isSel = catColor.equals(hex, ignoreCase = true)
-                            Box(
+                            // Edit Button
+                            IconButton(
+                                onClick = {
+                                    editingCategory = category
+                                    showAddEditDialog = true
+                                },
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(col)
-                                    .border(
-                                        width = if (isSel) 3.dp else 1.dp,
-                                        color = if (isSel) MaterialTheme.colorScheme.onSurface else BorderSubtle.copy(alpha = 0.4f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { catColor = hex },
-                                contentAlignment = Alignment.Center
+                                    .size(40.dp)
+                                    .testTag("edit_cat_${category.id}")
                             ) {
-                                if (isSel) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit ${category.name}",
+                                    tint = RedesignPalette.primaryInk(),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            // Delete Button (Safe delete check; protect system default "Other")
+                            if (!isDefaultOther) {
+                                IconButton(
+                                    onClick = {
+                                        deleteTxCount = transactions.count { it.categoryId == category.id }
+                                        categoryToDelete = category
+                                    },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("delete_cat_${category.id}")
+                                ) {
                                     Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = if (hex == "#EAB308" || hex == "#84CC16" || hex == "#34D399") Color.Black else Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete ${category.name}",
+                                        tint = RedesignPalette.expenseText(),
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = catName.trim()
-                        if (trimmed.isBlank()) {
-                            errorMessage = "Category name cannot be empty"
-                            return@Button
-                        }
-                        // Case-insensitive duplicate validation within same type
-                        val isDuplicate = categories.any {
-                            it.type == catType && it.name.trim().equals(trimmed, ignoreCase = true)
-                        }
-                        if (isDuplicate) {
-                            errorMessage = "A category named \"$trimmed\" already exists for ${catType.name.lowercase()}"
-                            return@Button
-                        }
+            }
+        }
+    }
 
-                        onAddCategory(
-                            CategoryEntity(
-                                name = trimmed,
-                                type = catType,
-                                iconName = catIcon,
-                                colorHex = catColor,
-                                isCustom = true
-                            )
-                        )
-                        showAddDialog = false
-                    },
-                    modifier = Modifier.testTag("save_category_button")
-                ) {
-                    Text("Save Category")
+    // Add / Edit Category Dialog
+    if (showAddEditDialog) {
+        AddEditCategoryDialog(
+            initialCategory = editingCategory,
+            defaultType = selectedTab,
+            existingCategories = categories,
+            onDismiss = { showAddEditDialog = false },
+            onSave = { cat ->
+                if (editingCategory == null) {
+                    onAddCategory(cat)
+                } else {
+                    onUpdateCategory(cat)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) {
-                    Text("Cancel")
-                }
+                showAddEditDialog = false
             }
         )
     }
 
-    // Edit Category Dialog
-    categoryToEdit?.let { cat ->
-        var editName by remember { mutableStateOf(cat.name) }
-        var editIcon by remember { mutableStateOf(cat.iconName) }
-        var editColor by remember { mutableStateOf(cat.colorHex) }
-        var errorMessage by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { categoryToEdit = null },
-            title = { Text("Edit Category", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 440.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    OutlinedTextField(
-                        value = editName,
-                        onValueChange = {
-                            editName = it
-                            errorMessage = null
-                        },
-                        label = { Text("Category Name") },
-                        isError = errorMessage != null,
-                        supportingText = errorMessage?.let { { Text(it, color = MaterialTheme.colorScheme.error) } },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_category_name_input")
-                    )
-
-                    Text("Select Icon", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        selectableIcons.forEach { iconKey ->
-                            val isSel = editIcon == iconKey
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSel) MoneyMapBlue else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    .border(
-                                        width = if (isSel) 2.dp else 1.dp,
-                                        color = if (isSel) MoneyMapBlue else BorderSubtle.copy(alpha = 0.5f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { editIcon = iconKey },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    getCategoryIcon(iconKey),
-                                    contentDescription = iconKey,
-                                    tint = if (isSel) Color.White else TextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Accent Color", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        selectableColors.forEach { hex ->
-                            val col = parseColorHex(hex)
-                            val isSel = editColor.equals(hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(col)
-                                    .border(
-                                        width = if (isSel) 3.dp else 1.dp,
-                                        color = if (isSel) MaterialTheme.colorScheme.onSurface else BorderSubtle.copy(alpha = 0.4f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { editColor = hex }
-                            ) {
-                                if (isSel) {
-                                    Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = if (hex == "#EAB308" || hex == "#84CC16" || hex == "#34D399") Color.Black else Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = editName.trim()
-                        if (trimmed.isBlank()) {
-                            errorMessage = "Category name cannot be empty"
-                            return@Button
-                        }
-                        val isDuplicate = categories.any {
-                            it.id != cat.id && it.type == cat.type && it.name.trim().equals(trimmed, ignoreCase = true)
-                        }
-                        if (isDuplicate) {
-                            errorMessage = "A category named \"$trimmed\" already exists for ${cat.type.name.lowercase()}"
-                            return@Button
-                        }
-
-                        onUpdateCategory(
-                            cat.copy(
-                                name = trimmed,
-                                iconName = editIcon,
-                                colorHex = editColor
-                            )
-                        )
-                        categoryToEdit = null
-                    },
-                    modifier = Modifier.testTag("update_category_button")
-                ) {
-                    Text("Save Changes")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { categoryToEdit = null }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    // Delete / Reassign / Archive Dialog
-    categoryToDelete?.let { cat ->
-        val associatedTxs = remember(transactions, cat) {
-            transactions.filter { it.categoryId == cat.id }
-        }
-        val compatibleCategories = remember(categories, cat) {
-            categories.filter { it.id != cat.id && it.type == cat.type && !it.isArchived }
-        }
-        var selectedReassignId by remember {
-            mutableStateOf(compatibleCategories.firstOrNull()?.id)
-        }
-        var resolutionMode by remember { mutableStateOf<String>("reassign") } // "reassign" or "archive"
+    // Safe Delete / Reassign / Archive Dialog
+    if (categoryToDelete != null) {
+        val cat = categoryToDelete!!
+        val replacementOptions = categories.filter { it.type == cat.type && it.id != cat.id && !it.isArchived }
+        var selectedReassignId by remember(cat) { mutableStateOf(replacementOptions.firstOrNull()?.id) }
 
         AlertDialog(
             onDismissRequest = { categoryToDelete = null },
-            title = {
-                Text(
-                    text = if (associatedTxs.isEmpty()) "Delete Category" else "Category in Use",
-                    fontWeight = FontWeight.Bold
-                )
-            },
+            title = { Text("Delete '${cat.name}'?", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (associatedTxs.isEmpty()) {
-                        Text("Are you sure you want to delete \"${cat.name}\"? This action cannot be undone.")
-                    } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (deleteTxCount > 0) {
                         Text(
-                            text = "\"${cat.name}\" is referenced by ${associatedTxs.size} transaction(s). Choose a safe resolution:",
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 14.sp
+                            text = "This category is used in $deleteTxCount transaction${if (deleteTxCount > 1) "s" else ""}. You can archive it or reassign existing transactions before deleting.",
+                            fontSize = 13.sp
                         )
-
-                        // Option 1: Reassign
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(
-                                    width = if (resolutionMode == "reassign") 2.dp else 1.dp,
-                                    color = if (resolutionMode == "reassign") MoneyMapBlue else BorderSubtle,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable { resolutionMode = "reassign" }
-                                .padding(12.dp),
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(
-                                        selected = resolutionMode == "reassign",
-                                        onClick = { resolutionMode = "reassign" }
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Reassign transactions", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
-                                if (resolutionMode == "reassign" && compatibleCategories.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text("Reassign all ${associatedTxs.size} transactions to:", fontSize = 12.sp, color = TextSecondary)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    LazyRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        if (replacementOptions.isNotEmpty()) {
+                            Text("Reassign transactions to:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                replacementOptions.take(5).forEach { opt ->
+                                    val isSel = selectedReassignId == opt.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { selectedReassignId = opt.id }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        items(compatibleCategories, key = { it.id }) { target ->
-                                            val isSel = selectedReassignId == target.id
-                                            FilterChip(
-                                                selected = isSel,
-                                                onClick = { selectedReassignId = target.id },
-                                                label = { Text(target.name, fontSize = 11.sp) }
-                                            )
-                                        }
+                                        RadioButton(selected = isSel, onClick = { selectedReassignId = opt.id })
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(opt.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
                         }
-
-                        // Option 2: Archive
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(
-                                    width = if (resolutionMode == "archive") 2.dp else 1.dp,
-                                    color = if (resolutionMode == "archive") MoneyMapBlue else BorderSubtle,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable { resolutionMode = "archive" }
-                                .padding(12.dp),
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = resolutionMode == "archive",
-                                    onClick = { resolutionMode = "archive" }
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Column {
-                                    Text("Archive category", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("Hides from new transactions while preserving all historical data.", fontSize = 11.sp, color = TextSecondary)
-                                }
-                            }
-                        }
+                    } else {
+                        Text("This category has no linked transactions and can be safely deleted.")
                     }
                 }
             },
             confirmButton = {
-                if (associatedTxs.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (deleteTxCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                onArchiveCategory(cat.id)
+                                categoryToDelete = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("archive_category_confirm_button")
+                        ) {
+                            Text("Archive")
+                        }
+                    }
                     Button(
                         onClick = {
-                            onDeleteCategory(cat, null)
+                            onDeleteCategory(cat, if (deleteTxCount > 0) selectedReassignId else null)
                             categoryToDelete = null
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MoneyMapRed),
-                        modifier = Modifier.testTag("confirm_delete_category_button")
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("delete_category_confirm_button")
                     ) {
-                        Text("Delete")
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            if (resolutionMode == "archive") {
-                                onArchiveCategory(cat.id)
-                            } else {
-                                onDeleteCategory(cat, selectedReassignId)
-                            }
-                            categoryToDelete = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (resolutionMode == "archive") MoneyMapNavy else MoneyMapRed
-                        ),
-                        modifier = Modifier.testTag("confirm_resolve_category_button")
-                    ) {
-                        Text(if (resolutionMode == "archive") "Archive Category" else "Reassign & Delete")
+                        Text(if (deleteTxCount > 0) "Reassign & Delete" else "Delete", fontWeight = FontWeight.Bold)
                     }
                 }
             },
@@ -799,120 +588,295 @@ fun CategoryManagementScreen(
             }
         )
     }
+
+    // Confirm Make All Categories Favourite
+    if (showMakeAllFavConfirm) {
+        AlertDialog(
+            onDismissRequest = { showMakeAllFavConfirm = false },
+            title = { Text("Make All Categories Favourite?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "All existing Expense and Income categories will be marked as favourite and will appear in quick selection on the Add Transaction screen."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onMakeAllCategoriesFavorite()
+                        showMakeAllFavConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("confirm_make_all_fav_button")
+                ) {
+                    Text("Confirm", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMakeAllFavConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Confirm Remove All Categories from Favourites
+    if (showRemoveAllFavConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveAllFavConfirm = false },
+            title = { Text("Remove All Categories from Favourites?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "All Expense and Income categories will be removed from favourites. Your categories and saved transactions will remain intact."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveAllCategoriesFromFavorites()
+                        showRemoveAllFavConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MoneyMapRed),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("confirm_remove_all_fav_button")
+                ) {
+                    Text("Confirm", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveAllFavConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-fun CategoryRowItem(
-    category: CategoryEntity,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onToggleFavorite: () -> Unit = {}
+private fun CategoryTypeSegmentTab(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
-    val col = parseColorHex(category.colorHex, MoneyMapBlue)
-    val icon = getCategoryIcon(category.iconName)
-
+    val accent = RedesignPalette.accentBlue()
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .testTag("category_row_${category.id}"),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shape = RoundedCornerShape(16.dp)
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (isSelected) accent else Color.Transparent,
+        modifier = modifier
+            .height(42.dp)
+            .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(col.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = col, modifier = Modifier.size(22.dp))
-            }
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isSelected) Color.White else RedesignPalette.primaryInk(),
+                maxLines = 1
+            )
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.width(14.dp))
+@Composable
+fun AddEditCategoryDialog(
+    initialCategory: CategoryEntity?,
+    defaultType: TransactionType,
+    existingCategories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: (CategoryEntity) -> Unit
+) {
+    val accent = RedesignPalette.accentBlue()
+    var name by remember { mutableStateOf(initialCategory?.name ?: "") }
+    var type by remember { mutableStateOf(initialCategory?.type ?: defaultType) }
+    var selectedIcon by remember { mutableStateOf(initialCategory?.iconName ?: "category") }
+    var selectedColor by remember { mutableStateOf(initialCategory?.colorHex ?: "#1E56F0") }
+    var isFavorite by remember { mutableStateOf(initialCategory?.isFavorite ?: false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = category.name,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+    val iconOptions = listOf(
+        "restaurant", "shopping_bag", "directions_car", "bolt", "movie",
+        "local_hospital", "shopping_cart", "school", "home", "subscriptions",
+        "payments", "business_center", "card_giftcard", "trending_up", "atm", "category"
+    )
+    val colorOptions = listOf(
+        "#1E56F0", "#10B981", "#EF4444", "#F59E0B",
+        "#8B5CF6", "#EC4899", "#06B6D4", "#64748B"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (initialCategory == null) "Add Category" else "Edit Category",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        errorMsg = null
+                    },
+                    label = { Text("Category Name") },
+                    placeholder = { Text("e.g. Groceries, Rent") },
+                    singleLine = true,
+                    isError = errorMsg != null,
+                    supportingText = errorMsg?.let { err -> { Text(err, color = MoneyMapRed) } },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("category_name_input")
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = if (category.isCustom) "Custom" else "Standard",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    if (category.isFavorite) {
-                        Text(
-                            text = "• Favourite",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFFB800),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+
+                // Type selector (only changeable for new categories)
+                if (initialCategory == null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = type == TransactionType.EXPENSE,
+                            onClick = { type = TransactionType.EXPENSE },
+                            label = { Text("Expense") },
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    if (category.isArchived) {
-                        Text(
-                            text = "• Archived",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MoneyMapOrange,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                        FilterChip(
+                            selected = type == TransactionType.INCOME,
+                            onClick = { type = TransactionType.INCOME },
+                            label = { Text("Income") },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
-            }
 
-            // Star Favorite Action
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.testTag("favorite_category_${category.id}")
-            ) {
-                Icon(
-                    imageVector = if (category.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = if (category.isFavorite) "Remove from Favourites" else "Mark as Favourite",
-                    tint = if (category.isFavorite) Color(0xFFFFB800) else TextSecondary.copy(alpha = 0.5f),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+                // Favourite Toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                        Text("Mark as Favourite", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Switch(checked = isFavorite, onCheckedChange = { isFavorite = it })
+                }
 
-            // Edit Action
-            IconButton(
-                onClick = onEdit,
-                modifier = Modifier.testTag("edit_category_${category.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Edit,
-                    contentDescription = "Edit ${category.name}",
-                    tint = MoneyMapNavy,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+                // Color Row
+                Text("Color", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    colorOptions.forEach { hex ->
+                        val col = parseColorHex(hex)
+                        val isSel = selectedColor.equals(hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(col)
+                                .border(
+                                    width = if (isSel) 2.5.dp else 0.dp,
+                                    color = if (isSel) RedesignPalette.primaryInk() else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSel) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
 
-            // Delete Action
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.testTag("delete_category_${category.id}")
+                // Icon Row
+                Text("Icon", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val activeCol = parseColorHex(selectedColor, accent)
+                    iconOptions.forEach { iconKey ->
+                        val isSel = selectedIcon == iconKey
+                        Surface(
+                            onClick = { selectedIcon = iconKey },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSel) activeCol.copy(alpha = 0.16f) else RedesignPalette.cardSurface(),
+                            border = BorderStroke(
+                                if (isSel) 1.5.dp else 1.dp,
+                                if (isSel) activeCol else RedesignPalette.cardBorder()
+                            ),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = getCategoryIcon(iconKey),
+                                    contentDescription = iconKey,
+                                    tint = if (isSel) activeCol else RedesignPalette.secondaryInk(),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.isBlank()) {
+                        errorMsg = "Category name is required"
+                        return@Button
+                    }
+                    val duplicate = existingCategories.any {
+                        !it.isArchived &&
+                            it.type == type &&
+                            it.name.equals(trimmed, ignoreCase = true) &&
+                            it.id != initialCategory?.id
+                    }
+                    if (duplicate) {
+                        errorMsg = "A category with this name already exists"
+                        return@Button
+                    }
+                    val result = (initialCategory ?: CategoryEntity(
+                        name = trimmed,
+                        type = type,
+                        iconName = selectedIcon,
+                        colorHex = selectedColor,
+                        isCustom = true,
+                        isFavorite = isFavorite
+                    )).copy(
+                        name = trimmed,
+                        iconName = selectedIcon,
+                        colorHex = selectedColor,
+                        isFavorite = isFavorite
+                    )
+                    onSave(result)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("save_category_dialog_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Delete ${category.name}",
-                    tint = MoneyMapRed,
-                    modifier = Modifier.size(20.dp)
-                )
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
         }
-    }
+    )
 }

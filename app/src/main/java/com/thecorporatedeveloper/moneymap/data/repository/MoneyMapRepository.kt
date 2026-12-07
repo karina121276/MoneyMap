@@ -213,6 +213,49 @@ class MoneyMapRepository(
         categoryDao.updateFavoriteStatus(category.id, !category.isFavorite)
     }
 
+    suspend fun setAllCategoriesFavorite(isFavorite: Boolean) {
+        database.withTransaction {
+            categoryDao.updateAllFavorites(isFavorite)
+        }
+    }
+
+    suspend fun ensureDefaultOtherCategories() {
+        database.withTransaction {
+            getOrCreateOtherCategoryInternal(TransactionType.EXPENSE)
+            getOrCreateOtherCategoryInternal(TransactionType.INCOME)
+        }
+    }
+
+    suspend fun getOrCreateOtherCategory(type: TransactionType): CategoryEntity? {
+        if (type == TransactionType.TRANSFER) return null
+        return database.withTransaction {
+            getOrCreateOtherCategoryInternal(type)
+        }
+    }
+
+    private suspend fun getOrCreateOtherCategoryInternal(type: TransactionType): CategoryEntity {
+        val existing = categoryDao.findCategoryByNameAndType("Other", type)
+        if (existing != null) {
+            if (existing.isArchived) {
+                categoryDao.unarchiveCategory(existing.id)
+                return existing.copy(isArchived = false)
+            }
+            return existing
+        }
+        val colorHex = if (type == TransactionType.INCOME) "#10B981" else "#64748B"
+        val entity = CategoryEntity(
+            name = "Other",
+            type = type,
+            iconName = "more_horiz",
+            colorHex = colorHex,
+            isCustom = false,
+            isArchived = false,
+            isFavorite = false
+        )
+        val newId = categoryDao.insertCategory(entity)
+        return entity.copy(id = newId)
+    }
+
     suspend fun getTransactionCountForCategory(categoryId: Long): Int =
         transactionDao.getTransactionCountForCategory(categoryId)
 
@@ -411,8 +454,18 @@ class MoneyMapRepository(
             val catIdMap = mutableMapOf<Long, Long>()
             val txIdMap = mutableMapOf<Long, Long>()
 
-            // Merge Categories
+            // Merge Categories (deduplicate by case-insensitive name + type when merging)
             for (cat in categories) {
+                if (isMerge) {
+                    val existing = categoryDao.findCategoryByNameAndType(cat.name, cat.type)
+                    if (existing != null) {
+                        catIdMap[cat.id] = existing.id
+                        if (cat.isFavorite && !existing.isFavorite) {
+                            categoryDao.updateFavoriteStatus(existing.id, true)
+                        }
+                        continue
+                    }
+                }
                 val newCat = cat.copy(id = 0)
                 val newId = categoryDao.insertCategory(newCat)
                 catIdMap[cat.id] = newId

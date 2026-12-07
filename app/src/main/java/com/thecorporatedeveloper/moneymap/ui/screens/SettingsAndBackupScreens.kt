@@ -1,23 +1,18 @@
 package com.thecorporatedeveloper.moneymap.ui.screens
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,34 +20,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
-import com.thecorporatedeveloper.moneymap.backup.BackupManager
+import com.thecorporatedeveloper.moneymap.BuildConfig
+import com.thecorporatedeveloper.moneymap.core.model.CurrencyFormatter
 import com.thecorporatedeveloper.moneymap.core.model.CurrencyRepository
-import com.thecorporatedeveloper.moneymap.data.entity.AccountEntity
-import com.thecorporatedeveloper.moneymap.data.entity.BudgetEntity
-import com.thecorporatedeveloper.moneymap.data.entity.CategoryEntity
-import com.thecorporatedeveloper.moneymap.data.entity.ReceiptEntity
-import com.thecorporatedeveloper.moneymap.data.entity.TransactionEntity
 import com.thecorporatedeveloper.moneymap.data.preferences.UserPreferences
-import com.thecorporatedeveloper.moneymap.ui.components.parseColorHex
+import com.thecorporatedeveloper.moneymap.ui.components.*
 import com.thecorporatedeveloper.moneymap.ui.theme.*
-import kotlinx.coroutines.launch
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
+const val MONEYMAP_YOUTUBE_URL = "https://youtube.com/@thecorporatedeveloper-yt?si=C8TMVT9e4umO6Af3"
+const val MONEYMAP_SUPPORT_EMAIL = "thecorporatedeveloper@gmail.com"
+const val MONEYMAP_PRIVACY_POLICY_URL =
+    "https://doc-hosting.flycricket.io/moneymap-privacy-policy/01d50b25-5834-403b-be59-1c0967a0c3d4/privacy"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
     onSetThemeMode: (String) -> Unit,
+    onSetAccentColor: (String) -> Unit = {},
     onSetNotificationTime: (Int, Int) -> Unit = { _, _ -> },
     onNavigateToCategories: () -> Unit = {},
     onNavigateToBackup: () -> Unit,
@@ -62,310 +54,500 @@ fun SettingsScreen(
     onNavigateToCurrency: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    val currentAccent = parseColorHex(preferences.accentColorHex, MoneyMapBlue)
     val context = LocalContext.current
+    val isDark = isMoneyMapDarkTheme()
+    val accent = RedesignPalette.accentBlue()
+    val currentAccentSwatch = parseColorHex(preferences.accentColorHex, MoneyMapBlue)
+    val currentCurr = remember(preferences.currency) { CurrencyRepository.getCurrency(preferences.currency) }
 
     var showQuickAmountsDialog by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showTermsDialog by remember { mutableStateOf(false) }
-    var showDataSafetyDialog by remember { mutableStateOf(false) }
+    var showAccentDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = RedesignPalette.screenCanvas(),
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         topBar = {
-            TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
+            RedesignedScreenTopBar(
+                title = "Settings",
+                onBack = onBack,
+                backTestTag = "settings_back_button"
             )
         }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .background(RedesignPalette.screenCanvas())
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Appearance Section
+            // 1. Personalize Hero Banner (Gear illustration on start)
             item {
-                Card(
+                RedesignedPromoBanner(
+                    title = "Personalize Your MoneyMap \u2728",
+                    subtitle = "Customize the app, secure your data and make it yours.",
+                    gradientColors = if (isDark) {
+                        listOf(Color(0xFF1F1B3A), Color(0xFF142442))
+                    } else {
+                        listOf(Color(0xFFF3EEFF), Color(0xFFEAF3FF))
+                    },
+                    borderColor = RedesignPalette.pastelPurpleBorder(),
+                    illustration = { SettingsGearIllustration() },
+                    illustrationOnStart = true,
+                    testTag = "settings_hero_banner"
+                )
+            }
+
+            // 2. Appearance Section
+            item {
+                Text(
+                    text = "Appearance",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RedesignPalette.primaryInk()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    color = RedesignPalette.cardSurface(),
+                    border = BorderStroke(1.dp, RedesignPalette.cardBorder()),
+                    shadowElevation = if (isDark) 0.dp else 1.dp
                 ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Text("Theme Mode", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Theme Mode Selector: Light, Dark, System
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Theme Mode segmented pill row
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("Light" to Icons.Default.LightMode, "Dark" to Icons.Default.DarkMode, "System" to Icons.Default.Smartphone).forEach { (mode, icon) ->
-                                val isSel = preferences.themeMode.equals(mode, ignoreCase = true)
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onSetThemeMode(mode.uppercase()) }
-                                        .border(
-                                            width = if (isSel) 2.dp else 1.dp,
-                                            color = if (isSel) currentAccent else BorderSubtle,
-                                            shape = RoundedCornerShape(14.dp)
-                                        ),
-                                    color = if (isSel) currentAccent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(RedesignPalette.pastelBlueSurface()),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DarkMode,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Theme Mode",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = RedesignPalette.primaryInk()
+                                )
+                                Text(
+                                    text = "Light, Dark or System",
+                                    fontSize = 12.sp,
+                                    color = RedesignPalette.secondaryInk()
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            // Compact Light / Dark / System Segmented Control
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDark) MaterialTheme.colorScheme.surfaceVariant else Color(0xFFF1F5FB),
+                                border = BorderStroke(1.dp, RedesignPalette.cardBorder())
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Icon(icon, contentDescription = mode, tint = if (isSel) currentAccent else TextSecondary, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(mode, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, fontSize = 12.sp)
+                                    listOf(
+                                        Triple("LIGHT", Icons.Default.LightMode, "theme_mode_light"),
+                                        Triple("DARK", Icons.Default.DarkMode, "theme_mode_dark"),
+                                        Triple("SYSTEM", Icons.Default.Smartphone, "theme_mode_system")
+                                    ).forEach { (mode, icon, tag) ->
+                                        val isSel = preferences.themeMode.equals(mode, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 36.dp, height = 32.dp)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(if (isSel) accent else Color.Transparent)
+                                                .clickable { onSetThemeMode(mode) }
+                                                .testTag(tag),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = "$mode theme",
+                                                tint = if (isSel) Color.White else RedesignPalette.secondaryInk(),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+
+                        // Accent Color Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAccentDialog = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("accent_color_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(RedesignPalette.pastelBlueSurface()),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = "Accent Color",
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Accent Color",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = RedesignPalette.primaryInk()
+                                )
+                                Text(
+                                    text = accentColorDisplayName(preferences.accentColorHex),
+                                    fontSize = 12.sp,
+                                    color = RedesignPalette.secondaryInk()
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(currentAccentSwatch)
+                                    .border(1.dp, RedesignPalette.cardBorder(), RoundedCornerShape(7.dp))
+                            )
+                        }
                     }
                 }
             }
 
-            // YouTube Section
+            // 3. Manage Section
             item {
-                Card(
+                Text(
+                    text = "Manage",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RedesignPalette.primaryInk()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    color = RedesignPalette.cardSurface(),
+                    border = BorderStroke(1.dp, RedesignPalette.cardBorder()),
+                    shadowElevation = if (isDark) 0.dp else 1.dp
                 ) {
-                    SettingsRow(
-                        icon = Icons.Default.SmartDisplay,
-                        title = "YouTube",
-                        subtitle = "Visit The Corporate Developer YouTube Channel",
-                        onClick = {
-                            val url = "https://youtube.com/@thecorporatedeveloper-yt?si=C8TMVT9e4umO6Af3"
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "No web browser available to open YouTube", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Management Navigation Section
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column {
-                        val currentCurr = CurrencyRepository.getCurrency(preferences.currency)
-                        SettingsRow(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        RedesignedActionListRow(
                             icon = Icons.Default.CurrencyExchange,
+                            iconTint = accent,
+                            iconBg = RedesignPalette.pastelBlueSurface(),
                             title = "Currency",
                             subtitle = "${currentCurr.name} (${currentCurr.symbol} ${currentCurr.code})",
-                            onClick = onNavigateToCurrency
+                            onClick = onNavigateToCurrency,
+                            testTag = "settings_currency_row"
                         )
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.Category, title = "Category Management", onClick = onNavigateToCategories)
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(
-                            icon = Icons.Default.Speed,
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+                        RedesignedActionListRow(
+                            icon = Icons.Default.GridView,
+                            iconTint = accent,
+                            iconBg = RedesignPalette.pastelBlueSurface(),
+                            title = "Category Management",
+                            subtitle = "Add, edit and organize categories",
+                            onClick = onNavigateToCategories,
+                            testTag = "settings_categories_row"
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+                        RedesignedActionListRow(
+                            icon = Icons.Default.Bolt,
+                            iconTint = Color(0xFFF59E0B),
+                            iconBg = RedesignPalette.pastelPeachSurface(),
                             title = "Quick Amount Buttons",
-                            subtitle = preferences.quickAmountsList.joinToString(", ") { "₹$it" },
-                            onClick = { showQuickAmountsDialog = true }
+                            subtitle = preferences.quickAmountsList.joinToString(", ") {
+                                "${currentCurr.symbol}$it"
+                            },
+                            onClick = { showQuickAmountsDialog = true },
+                            testTag = "settings_quick_amounts_row"
                         )
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.CloudSync, title = "Backup & Restore", onClick = onNavigateToBackup)
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.Lock, title = "App Lock & Security", onClick = onNavigateToPrivacy)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+                        RedesignedActionListRow(
+                            icon = Icons.Default.CloudSync,
+                            iconTint = accent,
+                            iconBg = RedesignPalette.pastelBlueSurface(),
+                            title = "Backup & Restore",
+                            subtitle = "Export or import your data",
+                            onClick = onNavigateToBackup,
+                            testTag = "settings_backup_row"
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+                        RedesignedActionListRow(
+                            icon = Icons.Default.Shield,
+                            iconTint = RedesignPalette.transferText(),
+                            iconBg = RedesignPalette.pastelPurpleSurface(),
+                            title = "App Lock & Security",
+                            subtitle = "PIN and biometric protection",
+                            onClick = onNavigateToPrivacy,
+                            testTag = "settings_security_row"
+                        )
                     }
                 }
             }
 
-
-
-            // Legal & Compliance Section
+            // 4. Support & Info Section
             item {
-                Card(
+                Text(
+                    text = "Support & Info",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RedesignPalette.primaryInk()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    color = RedesignPalette.cardSurface(),
+                    border = BorderStroke(1.dp, RedesignPalette.cardBorder()),
+                    shadowElevation = if (isDark) 0.dp else 1.dp
                 ) {
-                    Column {
-                        SettingsRow(
-                            icon = Icons.Default.PrivacyTip,
-                            title = "Privacy Policy",
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        RedesignedActionListRow(
+                            icon = Icons.Default.PlayCircleFilled,
+                            iconTint = Color(0xFFDC2626),
+                            iconBg = RedesignPalette.pastelPinkSurface(),
+                            title = "YouTube",
+                            subtitle = "The Corporate Developer",
                             onClick = {
-                                val url = "https://doc-hosting.flycricket.io/moneymap-privacy-policy/01d50b25-5834-403b-be59-1c0967a0c3d4/privacy"
                                 try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(MONEYMAP_YOUTUBE_URL))
                                     context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "No web browser available to open Privacy Policy", Toast.LENGTH_SHORT).show()
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "No browser available to open YouTube", Toast.LENGTH_SHORT).show()
                                 }
-                            }
+                            },
+                            testTag = "settings_youtube_row"
                         )
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.Description, title = "Terms of Service", onClick = { showTermsDialog = true })
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.VerifiedUser, title = "Data Safety Disclosure", onClick = { showDataSafetyDialog = true })
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.HelpCenter, title = "Help & Support / FAQ", onClick = { showSupportDialog = true })
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(icon = Icons.Default.Info, title = "About & Licenses", onClick = { showAboutDialog = true })
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                        SettingsRow(
-                            icon = Icons.Default.SystemUpdate,
-                            title = "App Version",
-                            subtitle = com.thecorporatedeveloper.moneymap.BuildConfig.VERSION_NAME,
-                            onClick = {}
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = RedesignPalette.cardBorder().copy(alpha = 0.7f)
+                        )
+                        RedesignedActionListRow(
+                            icon = Icons.Default.HelpOutline,
+                            iconTint = accent,
+                            iconBg = RedesignPalette.pastelBlueSurface(),
+                            title = "Help & Support / FAQ",
+                            subtitle = "FAQs, privacy info & email support",
+                            onClick = { showSupportDialog = true },
+                            testTag = "settings_support_row"
                         )
                     }
                 }
             }
 
-            // About MoneyMap
+            // Subtle Footer with Real BuildConfig Version
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 16.dp),
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("MoneyMap v${com.thecorporatedeveloper.moneymap.BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold, color = TextSecondary, fontSize = 13.sp)
+                    Text(
+                        text = "MoneyMap v${BuildConfig.VERSION_NAME}",
+                        fontWeight = FontWeight.Bold,
+                        color = RedesignPalette.secondaryInk(),
+                        fontSize = 13.sp,
+                        modifier = Modifier.testTag("settings_version_text")
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text("Offline-first Personal Finance • Track • Plan • Grow", color = TextSecondary, fontSize = 11.sp)
+                    Text(
+                        text = "Offline-first Personal Finance  •  Track  •  Plan  •  Grow",
+                        color = RedesignPalette.secondaryInk().copy(alpha = 0.8f),
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
     }
 
-    // Dialogs
-    if (showPrivacyDialog) {
+    // Accent Color Picker Dialog
+    if (showAccentDialog) {
         AlertDialog(
-            onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showAccentDialog = false },
+            title = { Text("Choose Accent Color", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("MoneyMap is built with a strict 100% offline-first privacy architecture.")
-                    Text("• All accounts, transactions, categories, and budgets are stored locally on your device in an encrypted Room SQLite database.")
-                    Text("• We do not collect, upload, transmit, or store any personal financial data on external servers.")
-                    Text("• No third-party tracking, analytics, or advertising SDKs are included.")
+                    Text(
+                        text = "Select your primary highlight color across MoneyMap.",
+                        fontSize = 13.sp,
+                        color = RedesignPalette.secondaryInk()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    MoneyMapAccentOptions.forEach { option ->
+                        val isSel = preferences.accentColorHex.equals(option.hex, ignoreCase = true)
+                        Surface(
+                            onClick = {
+                                onSetAccentColor(option.hex)
+                                showAccentDialog = false
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSel) option.previewColor.copy(alpha = 0.12f) else RedesignPalette.cardSurface(),
+                            border = BorderStroke(
+                                if (isSel) 1.5.dp else 1.dp,
+                                if (isSel) option.previewColor else RedesignPalette.cardBorder()
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("accent_option_${option.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(option.previewColor)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = option.name,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = RedesignPalette.primaryInk(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSel) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = option.previewColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = { showPrivacyDialog = false }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Got it")
-                }
-            }
-        )
-    }
-
-    if (showTermsDialog) {
-        AlertDialog(
-            onDismissRequest = { showTermsDialog = false },
-            title = { Text("Terms of Service", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("By using MoneyMap, you agree to use this application for personal financial tracking purposes.")
-                    Text("• MoneyMap is provided on an 'as is' basis without warranties of any kind.")
-                    Text("• Because all data is stored locally on your device, you are responsible for regularly exporting backups using the Backup & Restore feature to prevent data loss upon device damage or factory reset.")
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showTermsDialog = false }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Accept")
-                }
-            }
-        )
-    }
-
-    if (showDataSafetyDialog) {
-        AlertDialog(
-            onDismissRequest = { showDataSafetyDialog = false },
-            title = { Text("Data Safety Disclosure", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Google Play Data Safety Summary:")
-                    Text("• Data Collection & Sharing: 0 bytes collected or shared with third parties.")
-                    Text("• Security Practices: Data is encrypted at rest in local SQLite database storage.")
-                    Text("• User Controls: You can export your data to JSON or wipe all stored records at any time.")
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showDataSafetyDialog = false }, shape = RoundedCornerShape(10.dp)) {
+                TextButton(onClick = { showAccentDialog = false }) {
                     Text("Close")
                 }
             }
         )
     }
 
+    // Help & Support / FAQ Dialog (includes Support Email, Privacy Policy & About info)
     if (showSupportDialog) {
         AlertDialog(
             onDismissRequest = { showSupportDialog = false },
             title = { Text("Help & Support / FAQ", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Frequently Asked Questions:")
-                    Text("1. How do I backup my financial data?\nGo to Settings > Backup & Restore to export your ledger JSON file.")
-                    Text("2. What if I forget my App Lock PIN?\nPINs are securely hashed on device. If forgotten, you can restore from a previous backup file.")
-                    Spacer(modifier = Modifier.height(2.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Support Email: thecorporatedeveloper@gmail.com",
-                        color = currentAccent,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "1. How do I backup my financial data?\nGo to Settings > Backup & Restore to export a ZIP package (with receipts) or lightweight JSON file.",
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "2. Where is my data stored?\n100% locally on your device. No accounts, no bank logins, and no cloud uploads.",
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "3. What if I forget my App Lock PIN?\nPINs are stored using a salted PBKDF2 hash on-device. Keep a backup before resetting app storage.",
+                        fontSize = 13.sp
+                    )
+                    HorizontalDivider(color = RedesignPalette.cardBorder())
+                    Text(
+                        text = "Support Email: $MONEYMAP_SUPPORT_EMAIL",
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                    data = Uri.parse("mailto:thecorporatedeveloper@gmail.com")
+                                    data = Uri.parse("mailto:$MONEYMAP_SUPPORT_EMAIL")
                                     putExtra(Intent.EXTRA_SUBJECT, "MoneyMap App - Support Request")
                                 }
                                 try {
                                     context.startActivity(intent)
-                                } catch (e: Exception) {
+                                } catch (_: Exception) {
                                     Toast.makeText(context, "No email application installed", Toast.LENGTH_SHORT).show()
                                 }
                             }
                             .padding(vertical = 4.dp)
+                            .testTag("support_email_link")
+                    )
+                    Text(
+                        text = "Read Privacy Policy",
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(MONEYMAP_PRIVACY_POLICY_URL))
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "No browser available to open Privacy Policy", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(vertical = 4.dp)
+                    )
+                    Text(
+                        text = "MoneyMap v${BuildConfig.VERSION_NAME} • By The Corporate Developer",
+                        fontSize = 11.sp,
+                        color = RedesignPalette.secondaryInk()
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = { showSupportDialog = false }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Close")
-                }
-            }
-        )
-    }
-
-    if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = { Text("About MoneyMap", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("MoneyMap v${com.thecorporatedeveloper.moneymap.BuildConfig.VERSION_NAME}")
-                    Text("Tagline: Track • Plan • Grow")
-                    Text("Built with native Android Jetpack Compose and Kotlin.")
-                    Text("Copyright © 2026 MoneyMap. All rights reserved.")
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showAboutDialog = false }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Close")
+                Button(
+                    onClick = { showSupportDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -385,29 +567,19 @@ fun SettingsScreen(
 
 @Composable
 fun SettingsRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String? = null,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = MoneyMapNavy, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-        }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.LightGray)
-    }
+    RedesignedActionListRow(
+        icon = icon,
+        iconTint = RedesignPalette.accentBlue(),
+        iconBg = RedesignPalette.pastelBlueSurface(),
+        title = title,
+        subtitle = subtitle,
+        onClick = onClick
+    )
 }
 
 @Composable
@@ -416,6 +588,10 @@ fun QuickAmountsConfigDialog(
     onDismiss: () -> Unit,
     onSave: (List<Long>) -> Unit
 ) {
+    val accent = RedesignPalette.accentBlue()
+    val sym = remember {
+        CurrencyRepository.getCurrency(CurrencyFormatter.getActiveCurrency()).symbol
+    }
     var amounts by remember { mutableStateOf(currentAmounts) }
     var newAmountText by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -433,10 +609,9 @@ fun QuickAmountsConfigDialog(
                 Text(
                     text = "Configure presets shown under the transaction amount field. Add, reorder, or delete amounts.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = RedesignPalette.secondaryInk()
                 )
 
-                // Add Amount Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -448,7 +623,7 @@ fun QuickAmountsConfigDialog(
                             newAmountText = it.filter { ch -> ch.isDigit() }
                             errorText = null
                         },
-                        label = { Text("Amount (₹)") },
+                        label = { Text("Amount ($sym)") },
                         placeholder = { Text("e.g. 250") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -464,7 +639,7 @@ fun QuickAmountsConfigDialog(
                             if (parsed == null || parsed <= 0L) {
                                 errorText = "Enter an amount > 0"
                             } else if (amounts.contains(parsed)) {
-                                errorText = "₹$parsed already exists"
+                                errorText = "$sym$parsed already exists"
                             } else {
                                 amounts = amounts + parsed
                                 newAmountText = ""
@@ -472,10 +647,10 @@ fun QuickAmountsConfigDialog(
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MoneyMapNavy),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
                         modifier = Modifier.testTag("add_quick_amount_button")
                     ) {
-                        Text("Add")
+                        Text("Add", fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -483,7 +658,6 @@ fun QuickAmountsConfigDialog(
                     Text(text = it, color = MoneyMapRed, fontSize = 12.sp)
                 }
 
-                // Amounts list
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -496,14 +670,14 @@ fun QuickAmountsConfigDialog(
                         Text(
                             text = "No quick amounts set",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
+                            color = RedesignPalette.secondaryInk(),
                             modifier = Modifier.padding(8.dp)
                         )
                     } else {
                         amounts.forEachIndexed { index, amt ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                color = RedesignPalette.cardSurface(),
                                 tonalElevation = 1.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -514,13 +688,11 @@ fun QuickAmountsConfigDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "₹$amt",
+                                        text = "$sym$amt",
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.bodyLarge,
                                         modifier = Modifier.weight(1f)
                                     )
-
-                                    // Move Up
                                     IconButton(
                                         onClick = {
                                             if (index > 0) {
@@ -531,12 +703,10 @@ fun QuickAmountsConfigDialog(
                                             }
                                         },
                                         enabled = index > 0,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
                                     }
-
-                                    // Move Down
                                     IconButton(
                                         onClick = {
                                             if (index < amounts.size - 1) {
@@ -547,12 +717,10 @@ fun QuickAmountsConfigDialog(
                                             }
                                         },
                                         enabled = index < amounts.size - 1,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
                                     }
-
-                                    // Delete
                                     IconButton(
                                         onClick = {
                                             if (amounts.size > 1) {
@@ -562,7 +730,7 @@ fun QuickAmountsConfigDialog(
                                             }
                                         },
                                         enabled = amounts.size > 1,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Delete,
@@ -577,7 +745,6 @@ fun QuickAmountsConfigDialog(
                     }
                 }
 
-                // Reset Button
                 TextButton(
                     onClick = {
                         amounts = listOf(100L, 500L, 1000L, 2000L, 5000L)
@@ -594,11 +761,11 @@ fun QuickAmountsConfigDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(amounts) },
-                colors = ButtonDefaults.buttonColors(containerColor = MoneyMapNavy),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.testTag("save_quick_amounts_button")
             ) {
-                Text("Save")
+                Text("Save", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -607,626 +774,4 @@ fun QuickAmountsConfigDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BackupRestoreScreen(
-    accounts: List<AccountEntity>,
-    categories: List<CategoryEntity>,
-    transactions: List<TransactionEntity>,
-    budgets: List<BudgetEntity>,
-    receipts: List<ReceiptEntity> = emptyList(),
-    onRestore: (Boolean, List<AccountEntity>, List<CategoryEntity>, List<TransactionEntity>, List<BudgetEntity>) -> Unit,
-    onRestorePackage: ((Boolean, BackupManager.BackupPackageData) -> Unit)? = null,
-    onClearAllData: (onFinished: () -> Unit) -> Unit,
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
-    var showClearAllDialog by remember { mutableStateOf(false) }
-    var pendingPackageData by remember { mutableStateOf<BackupManager.BackupPackageData?>(null) }
-
-    // SAF file launchers
-    val createZipDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri: Uri? ->
-        uri?.let {
-            val res = BackupManager.createZipBackup(context, it, accounts, categories, transactions, budgets, receipts)
-            if (res.isSuccess) {
-                Toast.makeText(context, "Full backup with receipts saved successfully!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Backup failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val createJsonDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        uri?.let {
-            val json = BackupManager.createJsonBackup(accounts, categories, transactions, budgets, receipts)
-            val result = BackupManager.writeToUriSafely(context, it, json)
-            if (result.isSuccess) {
-                Toast.makeText(context, "Backup saved successfully!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Backup failed because the file could not be written. Your existing data has not been intentionally deleted.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val createCsvDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri: Uri? ->
-        uri?.let {
-            val accMap = accounts.associateBy { it.id }
-            val catMap = categories.associateBy { it.id }
-            val csv = BackupManager.createCsvExport(transactions, accMap, catMap)
-            val success = BackupManager.writeToUri(context, it, csv)
-            Toast.makeText(context, if (success) "CSV exported successfully!" else "Failed to export CSV", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val openRestoreDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        uri?.let {
-            val res = BackupManager.readBackupPackage(context, it)
-            if (res.isSuccess) {
-                pendingPackageData = res.getOrNull()
-                showRestoreConfirmDialog = true
-            } else {
-                Toast.makeText(context, "Error validating backup: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Backup & Restore", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Guarantee Card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFF0FDF4)
-                ) {
-                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = MoneyMapGreen, modifier = Modifier.size(36.dp))
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column {
-                            Text("Your data stays on your device", fontWeight = FontWeight.Bold, color = Color(0xFF065F46))
-                            Text("No cloud, no bank logins, no data upload. You are in full control.", color = Color(0xFF166534), fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            // Backup & Restore Actions
-            item {
-                Text("Backup & Restore", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column {
-                        SettingsRow(
-                            icon = Icons.Default.Inventory2,
-                            title = "Create Backup Package (ZIP with Receipts)",
-                            onClick = {
-                                val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
-                                createZipDocLauncher.launch("MoneyMap_Backup_$timestamp.zip")
-                            }
-                        )
-                        HorizontalDivider(color = BorderSubtle)
-                        SettingsRow(
-                            icon = Icons.Default.CloudUpload,
-                            title = "Create Backup (JSON)",
-                            onClick = {
-                                val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ENGLISH).format(Date())
-                                createJsonDocLauncher.launch("MoneyMap_Backup_$timestamp.json")
-                            }
-                        )
-                        HorizontalDivider(color = BorderSubtle)
-                        SettingsRow(
-                            icon = Icons.Default.CloudDownload,
-                            title = "Restore Backup (ZIP or JSON)",
-                            onClick = { openRestoreDocLauncher.launch("*/*") }
-                        )
-                    }
-                }
-            }
-
-            // Export Data Actions
-            item {
-                Text("Export Data", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column {
-                        SettingsRow(
-                            icon = Icons.Default.TableChart,
-                            title = "Export Transactions (CSV)",
-                            onClick = {
-                                val timestamp = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())
-                                createCsvDocLauncher.launch("MoneyMap_Transactions_$timestamp.csv")
-                            }
-                        )
-                        HorizontalDivider(color = BorderSubtle)
-                        SettingsRow(
-                            icon = Icons.Default.Code,
-                            title = "Export Full Data (JSON)",
-                            onClick = {
-                                val timestamp = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())
-                                createJsonDocLauncher.launch("MoneyMap_FullExport_$timestamp.json")
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Clear All Data Option
-            item {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showClearAllDialog = true }
-                                .padding(16.dp)
-                                .testTag("clear_all_data_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MoneyMapRed, modifier = Modifier.size(22.dp))
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Clear All Data", fontWeight = FontWeight.SemiBold, color = MoneyMapRed)
-                                Text("Permanently delete all locally stored MoneyMap data from this device.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.LightGray)
-                        }
-                    }
-                }
-            }
-
-            // Info Card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("What's included in backup?", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("Accounts, transactions, categories, budgets, settings, and all your personal finance history.", color = TextSecondary, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
-
-    if (showRestoreConfirmDialog && pendingPackageData != null) {
-        val pkg = pendingPackageData!!
-        var isMerge by remember { mutableStateOf(true) }
-        AlertDialog(
-            onDismissRequest = { showRestoreConfirmDialog = false },
-            title = { Text("Restore Data") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val receiptText = if (pkg.receipts.isNotEmpty()) ", and ${pkg.receipts.size} receipt images" else ""
-                    val budgetText = if (pkg.budgets.isNotEmpty()) ", ${pkg.budgets.size} budgets" else ""
-                    Text("Found ${pkg.accounts.size} accounts, ${pkg.categories.size} categories, ${pkg.transactions.size} transactions$budgetText$receiptText.")
-                    
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = isMerge, onClick = { isMerge = true })
-                        Text("Merge (Keep existing data)")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = !isMerge, onClick = { isMerge = false })
-                        Text("Replace (Delete existing data)")
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (onRestorePackage != null) {
-                            onRestorePackage(isMerge, pkg)
-                        } else {
-                            onRestore(isMerge, pkg.accounts, pkg.categories, pkg.transactions, pkg.budgets)
-                        }
-                        showRestoreConfirmDialog = false
-                        Toast.makeText(context, "Database restored successfully!", Toast.LENGTH_SHORT).show()
-                    }
-                ) {
-                    Text("Restore")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRestoreConfirmDialog = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    if (showClearAllDialog) {
-        var confirmInput by remember { mutableStateOf("") }
-        var isClearing by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { if (!isClearing) showClearAllDialog = false },
-            title = { Text("Clear all data?", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("This will permanently delete all your MoneyMap accounts, transactions, categories, budgets, favorites, and app data stored locally. This action cannot be undone. Export a backup first if you want to keep your records.", fontSize = 13.sp)
-                    Text("Type DELETE below to confirm:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MoneyMapRed)
-                    OutlinedTextField(
-                        value = confirmInput,
-                        onValueChange = { confirmInput = it },
-                        placeholder = { Text("DELETE") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("clear_all_confirm_input")
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (confirmInput.trim() == "DELETE" && !isClearing) {
-                            isClearing = true
-                            onClearAllData {
-                                isClearing = false
-                                showClearAllDialog = false
-                            }
-                        }
-                    },
-                    enabled = confirmInput.trim() == "DELETE" && !isClearing,
-                    modifier = Modifier.testTag("clear_all_confirm_button")
-                ) {
-                    if (isClearing) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("Clear All Data", fontWeight = FontWeight.Bold, color = MoneyMapRed)
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showClearAllDialog = false },
-                    enabled = !isClearing
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AppLockPrivacyScreen(
-    preferences: UserPreferences,
-    onRequestStartPinSetup: () -> Unit = {},
-    onChangePinRequested: () -> Unit = {},
-    onDisableAppLockConfirmed: () -> Unit = {},
-    onVerifyCurrentPinForDisable: suspend (String) -> Boolean = { true },
-    onSetAutoLockMinutes: (Int) -> Unit = {},
-    onSetHideAmounts: (Boolean) -> Unit = {},
-    onSetBlockScreenshots: (Boolean) -> Unit = {},
-    onBack: () -> Unit
-) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    var showDisableConfirmDialog by remember { mutableStateOf(false) }
-    var disablePinInput by remember { mutableStateOf("") }
-    var disablePinError by remember { mutableStateOf<String?>(null) }
-    var isVerifyingDisable by remember { mutableStateOf(false) }
-
-    var autoLockMenuExpanded by remember { mutableStateOf(false) }
-
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("App Lock & Privacy", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("app_lock_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Privacy Banner
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFEFF6FF)
-                ) {
-                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = MoneyMapBlue, modifier = Modifier.size(36.dp))
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column {
-                            Text("Your privacy matters", fontWeight = FontWeight.Bold, color = MoneyMapNavy)
-                            Text("All your data is stored locally on your device. No bank logins, no cloud upload, no SMS access.", color = TextSecondary, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            // App Lock Options
-            item {
-                Text("App Lock", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // Enable App Lock Switch
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Enable App Lock", fontWeight = FontWeight.SemiBold)
-                                Text("Require 6-digit PIN or biometrics to open MoneyMap", fontSize = 12.sp, color = TextSecondary)
-                            }
-                            Switch(
-                                checked = preferences.appLockEnabled,
-                                onCheckedChange = { checked ->
-                                    if (checked) {
-                                        onRequestStartPinSetup()
-                                    } else {
-                                        showDisableConfirmDialog = true
-                                    }
-                                },
-                                modifier = Modifier.testTag("app_lock_enable_switch")
-                            )
-                        }
-
-                        if (preferences.appLockEnabled) {
-                            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-
-                            // Change PIN
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(onClick = onChangePinRequested)
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text("Change PIN", fontWeight = FontWeight.SemiBold)
-                                    Text("Update your 6-digit app lock PIN", fontSize = 12.sp, color = TextSecondary)
-                                }
-                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.LightGray)
-                            }
-
-                            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                            HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-                            // Auto Lock Timeout
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Auto-Lock Timeout", fontWeight = FontWeight.SemiBold)
-                                    Text("Require authentication after backgrounding", fontSize = 12.sp, color = TextSecondary)
-                                }
-                                Box {
-                                    OutlinedButton(
-                                        onClick = { autoLockMenuExpanded = true },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.testTag("autolock_timeout_button")
-                                    ) {
-                                        Text(
-                                            when (preferences.autoLockMinutes) {
-                                                0 -> "Immediately"
-                                                1 -> "After 1 min"
-                                                5 -> "After 5 min"
-                                                else -> "After 15 min"
-                                            },
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = autoLockMenuExpanded,
-                                        onDismissRequest = { autoLockMenuExpanded = false }
-                                    ) {
-                                        listOf(
-                                            0 to "Immediately",
-                                            1 to "After 1 minute",
-                                            5 to "After 5 minutes",
-                                            15 to "After 15 minutes"
-                                        ).forEach { (mins, label) ->
-                                            DropdownMenuItem(
-                                                text = { Text(label) },
-                                                onClick = {
-                                                    onSetAutoLockMinutes(mins)
-                                                    autoLockMenuExpanded = false
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Privacy Options
-            item {
-                Text("Privacy Options", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Hide Amounts", fontWeight = FontWeight.SemiBold)
-                                Text("Show ••••• instead of real amounts", fontSize = 12.sp, color = TextSecondary)
-                            }
-                            Switch(
-                                checked = preferences.hideAmounts,
-                                onCheckedChange = onSetHideAmounts
-                            )
-                        }
-
-                        HorizontalDivider(color = BorderSubtle.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Block Screenshots", fontWeight = FontWeight.SemiBold)
-                                Text("Prevent screenshots and hide preview in recent apps", fontSize = 12.sp, color = TextSecondary)
-                            }
-                            Switch(
-                                checked = preferences.blockScreenshots,
-                                onCheckedChange = onSetBlockScreenshots
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Security Highlights Card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFF8FAFC)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Data Security", fontWeight = FontWeight.Bold)
-                        Text("✔ All data stored locally on your device", fontSize = 12.sp, color = TextSecondary)
-                        Text("✔ Cryptographic PBKDF2 salted hash PIN verifier", fontSize = 12.sp, color = TextSecondary)
-                        Text("✔ AndroidX BiometricPrompt system authentication", fontSize = 12.sp, color = TextSecondary)
-                        Text("✔ Automatic lock enforcement when backgrounded", fontSize = 12.sp, color = TextSecondary)
-                    }
-                }
-            }
-        }
-    }
-
-    // Disable App Lock Confirmation Dialog
-    if (showDisableConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showDisableConfirmDialog = false
-                disablePinInput = ""
-                disablePinError = null
-            },
-            title = { Text("Disable App Lock?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Enter your current PIN to confirm disabling App Lock. MoneyMap will no longer require authentication to open.")
-
-                    OutlinedTextField(
-                        value = disablePinInput,
-                        onValueChange = { if (it.length <= 6) disablePinInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Current 6-digit PIN") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (!disablePinError.isNullOrBlank()) {
-                        Text(disablePinError!!, color = MoneyMapRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (disablePinInput.length == 6 && !isVerifyingDisable) {
-                            isVerifyingDisable = true
-                            val candidate = disablePinInput
-                            coroutineScope.launch {
-                                val isValid = onVerifyCurrentPinForDisable(candidate)
-                                isVerifyingDisable = false
-                                if (isValid) {
-                                    onDisableAppLockConfirmed()
-                                    showDisableConfirmDialog = false
-                                    disablePinInput = ""
-                                    disablePinError = null
-                                } else {
-                                    disablePinError = "Incorrect PIN. Try again."
-                                }
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MoneyMapRed),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("confirm_disable_app_lock_button")
-                ) {
-                    Text("Disable Lock")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showDisableConfirmDialog = false
-                    disablePinInput = ""
-                    disablePinError = null
-                }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
 }

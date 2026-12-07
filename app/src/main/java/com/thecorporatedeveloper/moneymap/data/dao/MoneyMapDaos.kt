@@ -85,10 +85,13 @@ interface CategoryDao {
     @Query("UPDATE categories SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun updateFavoriteStatus(id: Long, isFavorite: Boolean)
 
+    @Query("UPDATE categories SET isFavorite = :isFavorite")
+    suspend fun updateAllFavorites(isFavorite: Boolean)
+
     @Query("SELECT * FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) AND type = :type LIMIT 1")
     suspend fun findCategoryByNameAndType(name: String, type: TransactionType): CategoryEntity?
 
-    @Query("DELETE FROM categories WHERE isCustom = 0 AND id NOT IN (SELECT DISTINCT categoryId FROM transactions WHERE categoryId IS NOT NULL) AND id NOT IN (SELECT DISTINCT categoryId FROM budgets WHERE categoryId IS NOT NULL)")
+    @Query("DELETE FROM categories WHERE isCustom = 0 AND LOWER(TRIM(name)) != 'other' AND id NOT IN (SELECT DISTINCT categoryId FROM transactions WHERE categoryId IS NOT NULL) AND id NOT IN (SELECT DISTINCT categoryId FROM budgets WHERE categoryId IS NOT NULL)")
     suspend fun deleteUnusedPredefinedCategories()
 }
 

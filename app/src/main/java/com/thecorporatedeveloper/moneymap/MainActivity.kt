@@ -292,13 +292,26 @@ sealed class Screen(val route: String, val title: String = "", val icon: ImageVe
     object AccountDetails : Screen("account_details/{accountId}") {
         fun createRoute(id: Long) = "account_details/$id"
     }
-    object AddAccount : Screen("add_account")
+    object AddAccount : Screen("add_account?savings={savings}") {
+        fun createRoute(preselectSavings: Boolean = false) = "add_account?savings=$preselectSavings"
+    }
     object EditAccount : Screen("edit_account/{accountId}") {
         fun createRoute(id: Long) = "edit_account/$id"
     }
 
-    object AddTransaction : Screen("add_transaction?type={type}") {
-        fun createRoute(type: String? = null) = if (!type.isNullOrBlank()) "add_transaction?type=$type" else "add_transaction"
+    object AddTransaction : Screen("add_transaction?type={type}&accountId={accountId}&duplicateTxId={duplicateTxId}") {
+        fun createRoute(
+            type: String? = null,
+            accountId: Long? = null,
+            duplicateTxId: Long? = null
+        ): String {
+            val params = buildList {
+                if (!type.isNullOrBlank()) add("type=$type")
+                if (accountId != null && accountId > 0L) add("accountId=$accountId")
+                if (duplicateTxId != null && duplicateTxId > 0L) add("duplicateTxId=$duplicateTxId")
+            }
+            return if (params.isEmpty()) "add_transaction" else "add_transaction?${params.joinToString("&")}"
+        }
     }
     object EditTransaction : Screen("edit_transaction/{txId}") {
         fun createRoute(id: Long) = "edit_transaction/$id"
@@ -361,6 +374,7 @@ fun MoneyMapApp(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 repository.cleanUnusedPredefinedCategories()
+                repository.ensureDefaultOtherCategories()
                 repository.allAccounts.first()
             } catch (e: Exception) {}
         }
@@ -371,10 +385,14 @@ fun MoneyMapApp(
     val currentRoute = navBackStackEntry?.destination?.route
 
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingParsedTransaction by remember { mutableStateOf<ExtractedTransaction?>(null) }
+    var historyInitialAccountFilterId by remember { mutableStateOf<Long?>(null) }
 
     // Handle initial incoming shared image or widget deep link
     LaunchedEffect(incomingImageUri) {
         if (incomingImageUri != null) {
+            pendingParsedTransaction = null
             selectedImageUri = incomingImageUri
             navController.navigate(Screen.OcrReview.route) {
                 popUpTo(Screen.Home.route) { saveState = true }
@@ -427,17 +445,21 @@ fun MoneyMapApp(
         Screen.Reports
     )
 
-    val showBottomBar = currentRoute in bottomNavRoutes.map { it.route }
+    val showBottomBar = currentRoute != null &&
+        currentRoute != Screen.Splash.route &&
+        currentRoute in bottomNavRoutes.map { it.route }
 
-    var activeExtractedTx by remember {
-        mutableStateOf(
-            SmartEntryParser.parseText(
-                "Paid to Zomato ₹637\nPayment successful\n20 May 2026, 2:14 PM\nUPI Ref No. 614057380921\nFood order with friends"
-            )
-        )
-    }
+    val usesOwnSystemInsets = currentRoute == Screen.Splash.route ||
+        currentRoute?.startsWith("add_transaction") == true ||
+        currentRoute?.startsWith("edit_transaction") == true ||
+        currentRoute == Screen.OcrReview.route
 
     Scaffold(
+        contentWindowInsets = if (usesOwnSystemInsets) {
+            WindowInsets(0, 0, 0, 0)
+        } else {
+            ScaffoldDefaults.contentWindowInsets
+        },
         bottomBar = {
             if (showBottomBar) {
                 MoneyMapBottomBar(
@@ -467,6 +489,7 @@ fun MoneyMapApp(
             // Splash Screen
             composable(Screen.Splash.route) {
                 SplashScreen(
+                    isDataLoaded = isDataLoaded,
                     onTimeout = {
                         navController.navigate(Screen.Home.route) {
                             popUpTo(Screen.Splash.route) { inclusive = true }
@@ -490,15 +513,26 @@ fun MoneyMapApp(
                             appPreferences.setHideAmounts(!userPreferences.hideAmounts)
                         }
                     },
-                    onNavigateToAddTransaction = { navController.navigate(Screen.AddTransaction.route) },
-                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.route) },
-                    onNavigateToHistory = { navController.navigate(Screen.History.route) },
+                    onNavigateToAddTransaction = { navController.navigate(Screen.AddTransaction.createRoute()) },
+                    onNavigateToAddIncome = { navController.navigate(Screen.AddTransaction.createRoute("INCOME")) },
+                    onNavigateToAddExpense = { navController.navigate(Screen.AddTransaction.createRoute("EXPENSE")) },
+                    onNavigateToTransfer = { navController.navigate(Screen.AddTransaction.createRoute("TRANSFER")) },
+                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.createRoute(false)) },
+                    onNavigateToHistory = {
+                        navController.navigate(Screen.History.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                     onNavigateToTransactionDetails = { id ->
                         navController.navigate(Screen.TransactionDetails.createRoute(id))
                     },
                     onNavigateToBudgets = { navController.navigate(Screen.Budgets.route) },
                     onNavigateToSmartEntry = { navController.navigate(Screen.SmartEntry.route) },
                     onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                    onNavigateToBackup = { navController.navigate(Screen.Backup.route) },
+                    onNavigateToPrivacy = { navController.navigate(Screen.Privacy.route) },
                     onNavigateToEditTransaction = { id -> navController.navigate(Screen.EditTransaction.createRoute(id)) },
                     onDeleteTransaction = { tx -> coroutineScope.launch { repository.deleteTransaction(tx) } }
                 )
@@ -511,7 +545,8 @@ fun MoneyMapApp(
                     transactions = transactions,
                     hideAmounts = userPreferences.hideAmounts,
                     isDataLoaded = isDataLoaded,
-                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.route) },
+                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.createRoute(false)) },
+                    onNavigateToAddSavingsAccount = { navController.navigate(Screen.AddAccount.createRoute(true)) },
                     onNavigateToAccountDetails = { id ->
                         navController.navigate(Screen.AccountDetails.createRoute(id))
                     },
@@ -534,9 +569,29 @@ fun MoneyMapApp(
                         hideAmounts = userPreferences.hideAmounts,
                         onBack = { navController.popBackStack() },
                         onEdit = { navController.navigate(Screen.EditAccount.createRoute(accId)) },
-                        onNavigateToAddMoney = { navController.navigate(Screen.AddTransaction.route) },
-                        onNavigateToTransfer = { navController.navigate(Screen.AddTransaction.route) },
+                        onToggleHideAmounts = {
+                            coroutineScope.launch { appPreferences.setHideAmounts(!userPreferences.hideAmounts) }
+                        },
+                        onNavigateToAddMoney = {
+                            navController.navigate(Screen.AddTransaction.createRoute(type = "INCOME", accountId = accId))
+                        },
+                        onNavigateToTransfer = {
+                            navController.navigate(Screen.AddTransaction.createRoute(type = "TRANSFER", accountId = accId))
+                        },
+                        onNavigateToAddExpense = {
+                            navController.navigate(Screen.AddTransaction.createRoute(type = "EXPENSE", accountId = accId))
+                        },
                         onNavigateToStatement = { navController.navigate(Screen.PdfImport.route) },
+                        onNavigateToSeeAllTransactions = {
+                            historyInitialAccountFilterId = accId
+                            navController.navigate(Screen.History.route)
+                        },
+                        onDeleteAccount = { toDelete ->
+                            coroutineScope.launch {
+                                repository.deleteAccount(toDelete)
+                                navController.popBackStack()
+                            }
+                        },
                         onNavigateToTransactionDetails = { txId ->
                             navController.navigate(Screen.TransactionDetails.createRoute(txId))
                         },
@@ -547,9 +602,14 @@ fun MoneyMapApp(
             }
 
             // Add Account
-            composable(Screen.AddAccount.route) {
+            composable(
+                route = Screen.AddAccount.route,
+                arguments = listOf(navArgument("savings") { type = NavType.BoolType; defaultValue = false })
+            ) { backStackEntry ->
+                val preselectSavings = backStackEntry.arguments?.getBoolean("savings") ?: false
                 AddEditAccountScreen(
                     initialAccount = null,
+                    preselectSavings = preselectSavings,
                     onSave = { newAccount ->
                         coroutineScope.launch {
                             repository.insertAccount(newAccount)
@@ -590,9 +650,16 @@ fun MoneyMapApp(
             // Add Transaction
             composable(
                 route = Screen.AddTransaction.route,
-                arguments = listOf(navArgument("type") { nullable = true; defaultValue = null })
+                arguments = listOf(
+                    navArgument("type") { nullable = true; defaultValue = null },
+                    navArgument("accountId") { type = NavType.LongType; defaultValue = -1L },
+                    navArgument("duplicateTxId") { type = NavType.LongType; defaultValue = -1L }
+                )
             ) { backStackEntry ->
                 val typeParam = backStackEntry.arguments?.getString("type")
+                val accountIdParam = backStackEntry.arguments?.getLong("accountId")?.takeIf { it > 0L }
+                val duplicateTxIdParam = backStackEntry.arguments?.getLong("duplicateTxId")?.takeIf { it > 0L }
+                val duplicateSourceTx = duplicateTxIdParam?.let { id -> transactions.find { it.id == id } }
                 val preselectedType = when (typeParam?.uppercase()) {
                     "INCOME" -> TransactionType.INCOME
                     "TRANSFER" -> TransactionType.TRANSFER
@@ -602,6 +669,8 @@ fun MoneyMapApp(
                 AddEditTransactionScreen(
                     initialTransaction = null,
                     preselectedType = preselectedType,
+                    preselectedAccountId = accountIdParam,
+                    duplicateSourceTransaction = duplicateSourceTx,
                     accounts = accounts,
                     categories = categories,
                     defaultAccountId = userPreferences.defaultAccountId,
@@ -614,7 +683,11 @@ fun MoneyMapApp(
                     },
                     onSave = { newTx ->
                         try {
-                            repository.insertTransaction(newTx)
+                            val resolvedTx = if (newTx.type != TransactionType.TRANSFER && newTx.categoryId == null) {
+                                val otherCat = repository.getOrCreateOtherCategory(newTx.type)
+                                newTx.copy(categoryId = otherCat?.id)
+                            } else newTx
+                            repository.insertTransaction(resolvedTx)
                             true
                         } catch (e: Exception) {
                             false
@@ -622,13 +695,17 @@ fun MoneyMapApp(
                     },
                     onSaveWithReceipts = { newTx, tempReceipts ->
                         try {
-                            repository.insertTransactionWithReceipts(newTx, tempReceipts)
+                            val resolvedTx = if (newTx.type != TransactionType.TRANSFER && newTx.categoryId == null) {
+                                val otherCat = repository.getOrCreateOtherCategory(newTx.type)
+                                newTx.copy(categoryId = otherCat?.id)
+                            } else newTx
+                            repository.insertTransactionWithReceipts(resolvedTx, tempReceipts)
                             true
                         } catch (e: Exception) {
                             false
                         }
                     },
-                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.route) },
+                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.createRoute(false)) },
                     onNavigateToCategories = { navController.navigate(Screen.Categories.route) },
                     onBack = { navController.popBackStack() }
                 )
@@ -674,7 +751,7 @@ fun MoneyMapApp(
                             false
                         }
                     },
-                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.route) },
+                    onNavigateToAddAccount = { navController.navigate(Screen.AddAccount.createRoute(false)) },
                     onNavigateToCategories = { navController.navigate(Screen.Categories.route) },
                     onBack = { navController.popBackStack() }
                 )
@@ -688,16 +765,18 @@ fun MoneyMapApp(
                     accounts = accounts,
                     hideAmounts = userPreferences.hideAmounts,
                     isDataLoaded = isDataLoaded,
+                    initialAccountFilterId = historyInitialAccountFilterId,
                     onNavigateToDetails = { id ->
                         navController.navigate(Screen.TransactionDetails.createRoute(id))
                     },
-                    onNavigateToAdd = { navController.navigate(Screen.AddTransaction.route) },
+                    onNavigateToAdd = { navController.navigate(Screen.AddTransaction.createRoute()) },
                     onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
                     onToggleFavorite = { tx ->
                         coroutineScope.launch { repository.toggleFavorite(tx) }
                     },
                     onNavigateToEdit = { id -> navController.navigate(Screen.EditTransaction.createRoute(id)) },
-                    onDeleteTransaction = { tx -> coroutineScope.launch { repository.deleteTransaction(tx) } }
+                    onDeleteTransaction = { tx -> coroutineScope.launch { repository.deleteTransaction(tx) } },
+                    onNavigateToSmartEntry = { navController.navigate(Screen.SmartEntry.route) }
                 )
             }
 
@@ -748,12 +827,7 @@ fun MoneyMapApp(
                         onBack = { navController.popBackStack() },
                         onEdit = { navController.navigate(Screen.EditTransaction.createRoute(txId)) },
                         onDuplicate = {
-                            coroutineScope.launch {
-                                repository.insertTransaction(
-                                    tx.copy(id = 0, dateEpochMillis = System.currentTimeMillis())
-                                )
-                                navController.popBackStack()
-                            }
+                            navController.navigate(Screen.AddTransaction.createRoute(duplicateTxId = txId))
                         },
                         onDelete = {
                             coroutineScope.launch {
@@ -1017,6 +1091,16 @@ fun MoneyMapApp(
                         coroutineScope.launch {
                             repository.toggleCategoryFavorite(cat)
                         }
+                    },
+                    onMakeAllCategoriesFavorite = {
+                        coroutineScope.launch {
+                            repository.setAllCategoriesFavorite(true)
+                        }
+                    },
+                    onRemoveAllCategoriesFromFavorites = {
+                        coroutineScope.launch {
+                            repository.setAllCategoriesFavorite(false)
+                        }
                     }
                 )
             }
@@ -1024,14 +1108,23 @@ fun MoneyMapApp(
             // Smart Entry Menu
             composable(Screen.SmartEntry.route) {
                 SmartEntryMenuScreen(
+                    accounts = accounts,
+                    categories = categories,
                     onBack = { navController.popBackStack() },
-                    onNavigateToManualAdd = { navController.navigate(Screen.AddTransaction.route) },
+                    onNavigateToManualAdd = { navController.navigate(Screen.AddTransaction.createRoute()) },
                     onImageSelectedForOcr = { uri ->
+                        pendingParsedTransaction = null
                         selectedImageUri = uri
                         navController.navigate(Screen.OcrReview.route)
                     },
                     onPdfSelectedForImport = { uri ->
+                        selectedPdfUri = uri
                         navController.navigate(Screen.PdfImport.route)
+                    },
+                    onTextParsedForOcr = { parsed ->
+                        selectedImageUri = null
+                        pendingParsedTransaction = parsed
+                        navController.navigate(Screen.OcrReview.route)
                     }
                 )
             }
@@ -1039,36 +1132,63 @@ fun MoneyMapApp(
             // OCR Review
             composable(Screen.OcrReview.route) {
                 OcrReviewScreen(
-                    initialExtracted = null,
+                    initialExtracted = pendingParsedTransaction,
                     imageUri = selectedImageUri ?: incomingImageUri,
                     accounts = accounts,
                     categories = categories,
                     repository = repository,
                     onSave = { tx ->
-                        coroutineScope.launch {
-                            repository.insertTransaction(tx)
+                        try {
+                            val resolvedTx = if (tx.type != TransactionType.TRANSFER && tx.categoryId == null) {
+                                val otherCat = repository.getOrCreateOtherCategory(tx.type)
+                                tx.copy(categoryId = otherCat?.id)
+                            } else tx
+                            repository.insertTransaction(resolvedTx)
                             selectedImageUri = null
+                            pendingParsedTransaction = null
                             onClearSharedImageUri()
                             navController.navigate(Screen.History.route) {
                                 popUpTo(Screen.Home.route)
                             }
+                            true
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.message ?: "Your transaction was not saved. Please try again.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            false
                         }
                     },
                     onSaveWithReceipts = { tx, tempReceipts ->
-                        coroutineScope.launch {
-                            repository.insertTransactionWithReceipts(tx, tempReceipts)
+                        try {
+                            val resolvedTx = if (tx.type != TransactionType.TRANSFER && tx.categoryId == null) {
+                                val otherCat = repository.getOrCreateOtherCategory(tx.type)
+                                tx.copy(categoryId = otherCat?.id)
+                            } else tx
+                            repository.insertTransactionWithReceipts(resolvedTx, tempReceipts)
                             selectedImageUri = null
+                            pendingParsedTransaction = null
                             onClearSharedImageUri()
                             navController.navigate(Screen.History.route) {
                                 popUpTo(Screen.Home.route)
                             }
+                            true
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.message ?: "Your transaction was not saved. Please try again.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            false
                         }
                     },
                     onNavigateToManualAdd = { _, _ ->
-                        navController.navigate(Screen.AddTransaction.route)
+                        navController.navigate(Screen.AddTransaction.createRoute())
                     },
                     onBack = {
                         selectedImageUri = null
+                        pendingParsedTransaction = null
                         onClearSharedImageUri()
                         navController.popBackStack()
                     }
@@ -1077,35 +1197,88 @@ fun MoneyMapApp(
 
             // PDF Import
             composable(Screen.PdfImport.route) {
-                val parseResult = remember(transactions) {
-                    PdfStatementParser.parseStatementText("HDFC_Bank_Statement_May2026.pdf", "", transactions)
+                var isParsingPdf by remember(selectedPdfUri) { mutableStateOf(selectedPdfUri != null) }
+                var parseResult by remember(selectedPdfUri) { mutableStateOf<com.thecorporatedeveloper.moneymap.importer.StatementParseResult?>(null) }
+
+                LaunchedEffect(selectedPdfUri) {
+                    val uri = selectedPdfUri
+                    if (uri == null) {
+                        isParsingPdf = false
+                        parseResult = com.thecorporatedeveloper.moneymap.importer.StatementParseResult(
+                            fileName = "No PDF selected",
+                            fileSizeFormatted = "",
+                            pageCount = 0,
+                            totalCount = 0,
+                            validCount = 0,
+                            needReviewCount = 0,
+                            duplicateCount = 0,
+                            failedCount = 0,
+                            candidates = emptyList(),
+                            errorMessage = "Select a PDF bank statement from Smart Entry to extract transactions."
+                        )
+                    } else {
+                        isParsingPdf = true
+                        parseResult = PdfStatementParser.extractAndParsePdfUri(context, uri, transactions)
+                        isParsingPdf = false
+                    }
                 }
+
                 PdfStatementImportScreen(
-                    candidates = parseResult.candidates,
+                    fileName = parseResult?.fileName ?: "Bank Statement",
+                    fileSizeFormatted = parseResult?.fileSizeFormatted ?: "",
+                    pageCount = parseResult?.pageCount ?: 0,
+                    isLoading = isParsingPdf,
+                    errorMessage = parseResult?.errorMessage,
+                    candidates = parseResult?.candidates ?: emptyList(),
                     onImportSelected = { selectedCandidates ->
-                        val hdfcId = accounts.firstOrNull()?.id ?: 1L
-                        val txList = selectedCandidates.map { cand ->
-                            TransactionEntity(
-                                type = cand.transactionType,
-                                amountPaise = cand.amountPaise,
-                                accountId = hdfcId,
-                                dateEpochMillis = cand.dateEpochMillis,
-                                merchantOrPayee = cand.merchantOrDescription,
-                                referenceId = cand.referenceId,
-                                isImported = true
-                            )
-                        }
-                        coroutineScope.launch {
-                            repository.insertTransactions(txList)
-                            navController.navigate(Screen.History.route) {
-                                popUpTo(Screen.Home.route)
+                        val targetAccount = accounts.firstOrNull { !it.isArchived } ?: accounts.firstOrNull()
+                        if (targetAccount == null) {
+                            Toast.makeText(
+                                context,
+                                "Please create an account first before importing statement transactions.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            coroutineScope.launch {
+                                val txList = selectedCandidates.map { cand ->
+                                    val matchedCat = categories.firstOrNull {
+                                        it.type == cand.transactionType &&
+                                            it.name.equals(cand.categoryName, ignoreCase = true)
+                                    } ?: repository.getOrCreateOtherCategory(cand.transactionType)
+                                    TransactionEntity(
+                                        type = cand.transactionType,
+                                        amountPaise = cand.amountPaise,
+                                        accountId = targetAccount.id,
+                                        categoryId = matchedCat?.id,
+                                        dateEpochMillis = cand.dateEpochMillis,
+                                        merchantOrPayee = cand.merchantOrDescription,
+                                        referenceId = cand.referenceId,
+                                        isImported = true
+                                    )
+                                }
+                                repository.insertTransactions(txList)
+                                selectedPdfUri = null
+                                Toast.makeText(
+                                    context,
+                                    "Imported ${txList.size} transaction(s) into ${targetAccount.name}.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                navController.navigate(Screen.History.route) {
+                                    popUpTo(Screen.Home.route)
+                                }
                             }
                         }
                     },
                     onNavigateToDuplicateResolution = { candidate ->
-                        // Can view duplicate
+                        val existingId = candidate.matchedExistingTransactionId
+                        if (existingId != null) {
+                            navController.navigate(Screen.TransactionDetails.createRoute(existingId))
+                        }
                     },
-                    onBack = { navController.popBackStack() }
+                    onBack = {
+                        selectedPdfUri = null
+                        navController.popBackStack()
+                    }
                 )
             }
 
@@ -1115,6 +1288,9 @@ fun MoneyMapApp(
                     preferences = userPreferences,
                     onSetThemeMode = { mode ->
                         coroutineScope.launch { appPreferences.setThemeMode(mode) }
+                    },
+                    onSetAccentColor = { hex ->
+                        coroutineScope.launch { appPreferences.setAccentColor(hex) }
                     },
                     onSetNotificationTime = { h, m ->
                         coroutineScope.launch { appPreferences.setNotificationTime(h, m) }
@@ -1174,6 +1350,7 @@ fun MoneyMapApp(
                     onClearAllData = { onFinished ->
                         coroutineScope.launch {
                             repository.clearAllData()
+                            repository.ensureDefaultOtherCategories()
                             onFinished()
                         }
                     },
@@ -1213,6 +1390,9 @@ fun MoneyMapApp(
                     },
                     onSetBlockScreenshots = { block ->
                         coroutineScope.launch { appPreferences.setBlockScreenshots(block) }
+                    },
+                    onSetBiometricsEnabled = { enabled ->
+                        coroutineScope.launch { appPreferences.setBiometricsEnabled(enabled) }
                     },
                     onBack = { navController.popBackStack() }
                 )
@@ -1254,65 +1434,85 @@ fun MoneyMapBottomBar(
     currentRoute: String,
     onNavigate: (Screen) -> Unit
 ) {
+    val isDark = com.thecorporatedeveloper.moneymap.ui.components.isMoneyMapDarkTheme()
+    val accentBlue = com.thecorporatedeveloper.moneymap.ui.components.RedesignPalette.accentBlue()
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp
+        color = com.thecorporatedeveloper.moneymap.ui.components.RedesignPalette.cardSurface(),
+        shadowElevation = if (isDark) 0.dp else 10.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Home
-            BottomNavItem(
-                screen = Screen.Home,
-                isSelected = currentRoute == Screen.Home.route,
-                onClick = { onNavigate(Screen.Home) }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = com.thecorporatedeveloper.moneymap.ui.components.RedesignPalette.cardBorder()
             )
-
-            // Accounts
-            BottomNavItem(
-                screen = Screen.Accounts,
-                isSelected = currentRoute == Screen.Accounts.route,
-                onClick = { onNavigate(Screen.Accounts) }
-            )
-
-            // Central Floating Add '+' Button
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(CircleShape)
-                    .background(MoneyMapBlue)
-                    .clickable { onNavigate(Screen.Add) }
-                    .testTag("bottom_nav_add_button"),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Add Transaction",
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp)
+                // Home
+                BottomNavItem(
+                    screen = Screen.Home,
+                    isSelected = currentRoute == Screen.Home.route,
+                    onClick = { onNavigate(Screen.Home) }
+                )
+
+                // Accounts
+                BottomNavItem(
+                    screen = Screen.Accounts,
+                    isSelected = currentRoute == Screen.Accounts.route,
+                    onClick = { onNavigate(Screen.Accounts) }
+                )
+
+                // Prominent Circular Center '+' Button
+                Surface(
+                    onClick = { onNavigate(Screen.Add) },
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = if (isDark) 0.dp else 6.dp,
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("bottom_nav_add_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    colors = listOf(accentBlue, accentBlue.copy(alpha = 0.82f))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Add Transaction",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                // History
+                BottomNavItem(
+                    screen = Screen.History,
+                    isSelected = currentRoute == Screen.History.route,
+                    onClick = { onNavigate(Screen.History) }
+                )
+
+                // Reports
+                BottomNavItem(
+                    screen = Screen.Reports,
+                    isSelected = currentRoute == Screen.Reports.route,
+                    onClick = { onNavigate(Screen.Reports) }
                 )
             }
-
-            // History
-            BottomNavItem(
-                screen = Screen.History,
-                isSelected = currentRoute == Screen.History.route,
-                onClick = { onNavigate(Screen.History) }
-            )
-
-            // Reports
-            BottomNavItem(
-                screen = Screen.Reports,
-                isSelected = currentRoute == Screen.Reports.route,
-                onClick = { onNavigate(Screen.Reports) }
-            )
         }
     }
 }
@@ -1323,9 +1523,12 @@ fun BottomNavItem(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val activeColor = com.thecorporatedeveloper.moneymap.ui.components.RedesignPalette.accentBlue()
+    val inactiveColor = com.thecorporatedeveloper.moneymap.ui.components.RedesignPalette.secondaryInk()
+
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("nav_${screen.route}"),
@@ -1335,16 +1538,16 @@ fun BottomNavItem(
             Icon(
                 imageVector = icon,
                 contentDescription = screen.title,
-                tint = if (isSelected) MoneyMapBlue else TextSecondary,
-                modifier = Modifier.size(22.dp)
+                tint = if (isSelected) activeColor else inactiveColor,
+                modifier = Modifier.size(23.dp)
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = screen.title,
-            color = if (isSelected) MoneyMapBlue else TextSecondary,
+            color = if (isSelected) activeColor else inactiveColor,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 10.sp
+            fontSize = 11.sp
         )
     }
 }

@@ -21,7 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +38,8 @@ import com.thecorporatedeveloper.moneymap.data.entity.AccountEntity
 import com.thecorporatedeveloper.moneymap.data.entity.CategoryEntity
 import com.thecorporatedeveloper.moneymap.data.entity.TransactionEntity
 import com.thecorporatedeveloper.moneymap.data.repository.MoneyMapRepository
+import com.thecorporatedeveloper.moneymap.ui.components.KeyboardAwareActionBottomBar
+import com.thecorporatedeveloper.moneymap.ui.components.bringIntoViewOnFocus
 import com.thecorporatedeveloper.moneymap.ui.theme.MoneyMapTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -52,6 +58,7 @@ class QuickAddActivity : ComponentActivity() {
         setContent {
             MoneyMapTheme {
                 Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
                     topBar = {
                         TopAppBar(
                             title = {
@@ -106,29 +113,51 @@ fun QuickAddContent(
     var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
 
+    LaunchedEffect(Unit) {
+        repository.ensureDefaultOtherCategories()
+    }
+
     LaunchedEffect(accounts) {
         if (selectedAccountId == null && accounts.isNotEmpty()) {
             selectedAccountId = accounts.first().id
         }
     }
 
-    LaunchedEffect(categories, txType) {
-        val matching = categories.filter { it.type == txType }
-        if (matching.isNotEmpty()) {
-            selectedCategoryId = matching.first().id
+    val matchingCategories = remember(categories, txType) {
+        categories
+            .filter { it.type == txType && !it.isArchived }
+            .sortedWith(compareByDescending<CategoryEntity> { it.isFavorite }.thenBy { it.name })
+    }
+    val defaultOtherCategory = remember(matchingCategories) {
+        matchingCategories.firstOrNull { it.name.trim().equals("Other", ignoreCase = true) }
+    }
+
+    LaunchedEffect(matchingCategories, txType) {
+        if (txType == TransactionType.TRANSFER) {
+            selectedCategoryId = null
+        } else if (selectedCategoryId == null || matchingCategories.none { it.id == selectedCategoryId }) {
+            selectedCategoryId = defaultOtherCategory?.id ?: matchingCategories.firstOrNull()?.id
         }
     }
 
     val coroutineScope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var isSaving by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         // Type Selector: Expense, Income, Transfer
         Row(
             modifier = Modifier
@@ -199,9 +228,15 @@ fun QuickAddContent(
                     fontWeight = FontWeight.Bold
                 ),
                 placeholder = { Text("0", fontSize = 32.sp, fontWeight = FontWeight.Bold) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next
+                ),
                 singleLine = true,
-                modifier = Modifier.width(220.dp),
+                modifier = Modifier
+                    .width(220.dp)
+                    .bringIntoViewOnFocus()
+                    .testTag("quick_add_amount_field"),
                 shape = RoundedCornerShape(12.dp)
             )
         }
@@ -230,7 +265,11 @@ fun QuickAddContent(
             onValueChange = { payeeInput = it },
             label = { Text("Title / Description (Optional)") },
             placeholder = { Text("e.g. Zomato, Dinner, Groceries") },
-            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            modifier = Modifier
+                .fillMaxWidth()
+                .bringIntoViewOnFocus()
+                .testTag("quick_add_payee_field"),
             shape = RoundedCornerShape(12.dp),
             singleLine = true
         )
@@ -238,8 +277,7 @@ fun QuickAddContent(
         Spacer(modifier = Modifier.height(12.dp))
 
         // Category Selection
-        val filteredCats = categories.filter { it.type == txType }
-        if (filteredCats.isNotEmpty() && txType != TransactionType.TRANSFER) {
+        if (matchingCategories.isNotEmpty() && txType != TransactionType.TRANSFER) {
             Text(
                 text = "Category",
                 fontWeight = FontWeight.SemiBold,
@@ -255,7 +293,7 @@ fun QuickAddContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                filteredCats.forEach { cat ->
+                matchingCategories.forEach { cat ->
                     val isSel = selectedCategoryId == cat.id
                     FilterChip(
                         selected = isSel,
@@ -303,51 +341,79 @@ fun QuickAddContent(
             value = noteInput,
             onValueChange = { noteInput = it },
             label = { Text("Note (Optional)") },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            singleLine = true
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        // Save Button
-        Button(
-            onClick = {
-                val paise = CurrencyFormatter.parseInputToPaise(amountInput)
-                if (paise <= 0L) return@Button
-                val accId = selectedAccountId ?: accounts.firstOrNull()?.id ?: return@Button
-                val catId = if (txType == TransactionType.TRANSFER) null else selectedCategoryId
-                val cat = categories.find { it.id == catId }
-
-                val defaultTitle = when (txType) {
-                    TransactionType.TRANSFER -> "Transfer"
-                    TransactionType.INCOME -> cat?.name ?: "Income"
-                    TransactionType.EXPENSE -> cat?.name ?: "Expense"
-                }
-
-                val transaction = TransactionEntity(
-                    type = txType,
-                    amountPaise = paise,
-                    categoryId = catId,
-                    accountId = accId,
-                    dateEpochMillis = System.currentTimeMillis(),
-                    merchantOrPayee = payeeInput.ifBlank { defaultTitle },
-                    note = noteInput
-                )
-
-                coroutineScope.launch {
-                    repository.insertTransaction(transaction)
-                    onSaved()
-                }
-            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0C2B8A)),
-            enabled = accounts.isNotEmpty()
-        ) {
-            Text("Save Transaction", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                .bringIntoViewOnFocus()
+                .testTag("quick_add_note_field"),
+            shape = RoundedCornerShape(12.dp),
+            maxLines = 4
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        // Sticky Keyboard-Aware Save Button
+        KeyboardAwareActionBottomBar {
+            Button(
+                onClick = {
+                    if (isSaving) return@Button
+                    val paise = CurrencyFormatter.parseInputToPaise(amountInput)
+                    if (paise <= 0L) return@Button
+                    val accId = selectedAccountId ?: accounts.firstOrNull()?.id ?: return@Button
+                    isSaving = true
+                    coroutineScope.launch {
+                        try {
+                            val resolvedCatId = if (txType == TransactionType.TRANSFER) {
+                                null
+                            } else {
+                                selectedCategoryId ?: repository.getOrCreateOtherCategory(txType)?.id
+                            }
+                            val cat = categories.find { it.id == resolvedCatId }
+                            val defaultTitle = when (txType) {
+                                TransactionType.TRANSFER -> "Transfer"
+                                TransactionType.INCOME -> cat?.name ?: "Other"
+                                TransactionType.EXPENSE -> cat?.name ?: "Other"
+                            }
+                            val transaction = TransactionEntity(
+                                type = txType,
+                                amountPaise = paise,
+                                categoryId = resolvedCatId,
+                                accountId = accId,
+                                dateEpochMillis = System.currentTimeMillis(),
+                                merchantOrPayee = payeeInput.ifBlank { defaultTitle },
+                                note = noteInput
+                            )
+                            repository.insertTransaction(transaction)
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onSaved()
+                        } catch (_: Exception) {
+                            isSaving = false
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("quick_add_save_button"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0C2B8A)),
+                enabled = accounts.isNotEmpty() && !isSaving
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    if (isSaving) "Saving..." else "Save Transaction",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

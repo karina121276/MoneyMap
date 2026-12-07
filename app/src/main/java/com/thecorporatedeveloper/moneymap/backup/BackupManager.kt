@@ -69,6 +69,7 @@ object BackupManager {
             obj.put("openingBalancePaise", a.openingBalancePaise)
             obj.put("colorHex", a.colorHex)
             obj.put("iconName", a.iconName)
+            obj.put("isSavings", a.isSavings)
             accArray.put(obj)
         }
         root.put("accounts", accArray)
@@ -83,6 +84,8 @@ object BackupManager {
             obj.put("iconName", c.iconName)
             obj.put("colorHex", c.colorHex)
             obj.put("isCustom", c.isCustom)
+            obj.put("isArchived", c.isArchived)
+            obj.put("isFavorite", c.isFavorite)
             catArray.put(obj)
         }
         root.put("categories", catArray)
@@ -103,6 +106,7 @@ object BackupManager {
             obj.put("note", t.note)
             obj.put("paymentMethod", t.paymentMethod)
             obj.put("referenceId", t.referenceId ?: JSONObject.NULL)
+            obj.put("isFavorite", t.isFavorite)
             txArray.put(obj)
         }
         root.put("transactions", txArray)
@@ -176,7 +180,8 @@ object BackupManager {
                         accountHolder = obj.optString("accountHolder", ""),
                         openingBalancePaise = obj.optLong("openingBalancePaise", 0L),
                         colorHex = obj.optString("colorHex", "#1E56F0"),
-                        iconName = obj.optString("iconName", "bank")
+                        iconName = obj.optString("iconName", "bank"),
+                        isSavings = obj.optBoolean("isSavings", false)
                     )
                 )
             }
@@ -193,7 +198,9 @@ object BackupManager {
                             type = TransactionType.valueOf(obj.getString("type")),
                             iconName = obj.getString("iconName"),
                             colorHex = obj.getString("colorHex"),
-                            isCustom = obj.optBoolean("isCustom", false)
+                            isCustom = obj.optBoolean("isCustom", false),
+                            isArchived = obj.optBoolean("isArchived", false),
+                            isFavorite = obj.optBoolean("isFavorite", false)
                         )
                     )
                 }
@@ -216,7 +223,8 @@ object BackupManager {
                         description = obj.optString("description", ""),
                         note = obj.optString("note", ""),
                         paymentMethod = obj.optString("paymentMethod", ""),
-                        referenceId = if (obj.isNull("referenceId")) null else obj.getString("referenceId")
+                        referenceId = if (obj.isNull("referenceId")) null else obj.getString("referenceId"),
+                        isFavorite = obj.optBoolean("isFavorite", false)
                     )
                 )
             }
